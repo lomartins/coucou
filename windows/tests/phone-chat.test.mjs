@@ -36,6 +36,17 @@ test("only providers with a key, or a connected server, are offered", () => {
   assert.deepEqual(some.map((p) => p.id), ["anthropic", "ollama"]);
 });
 
+test("Hermes is offered while its switch is on; the tools that keep their own model never are", () => {
+  const on = new Set(["hermes", "cursor", "copilot", "anthropic"]);
+  assert.deepEqual(usableProviders(DEFAULT_SETTINGS, {}, on).map((p) => p.id), ["hermes"]);
+  assert.deepEqual(usableProviders(DEFAULT_SETTINGS, {}, new Set(["cursor"])), []);
+  // Its models carry the provider Hermes goes through: the id keeps them whole.
+  const id = modelId("hermes", "anthropic:claude-opus-5-5");
+  assert.equal(id, "hermes/anthropic:claude-opus-5-5");
+  assert.equal(providerOf(id), "hermes");
+  assert.deepEqual(modelsOf([id, "anthropic/claude-opus-5-5"], "hermes"), ["anthropic:claude-opus-5-5"]);
+});
+
 test("the models of one provider are told apart from the others'", () => {
   const list = ["openai/a", "openai/b", "google/a", "openrouter/openrouter/auto"];
   assert.deepEqual(modelsOf(list, "openai"), ["a", "b"]);

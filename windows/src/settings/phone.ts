@@ -4,6 +4,7 @@
 import { Bridge, type PhoneChatStatus, type PhoneLinkPairing, type PhoneLinkStatus, type PhoneRelayState, type PhoneRelayStatus } from "../core/bridge";
 import { modelId, modelsOf, toggleModel, usableProviders } from "../core/phone-chat";
 import { PROVIDERS, type ProviderDef } from "../core/providers";
+import { loadSubscriptions, subscribedProviders } from "../core/subscriptions";
 import type { Settings } from "../core/state";
 import { h } from "../views/dom";
 import { t } from "../i18n/i18n";
@@ -503,7 +504,9 @@ function chatBlock(makeToggle: Toggle, settings: Settings): HTMLElement {
     if (!status.enabled) return;
     const hasKey: Record<string, boolean> = {};
     for (const p of usableProvidersCandidates()) hasKey[p.id] = (await Bridge.keyReady(p.key!)) ?? false;
-    const providers = usableProviders(settings, hasKey);
+    // Hermes has no key: it is offered when its tool is installed and its switch is on.
+    await loadSubscriptions();
+    const providers = usableProviders(settings, hasKey, subscribedProviders());
     body.append(h("div", { class: "hint", text: t("Models the phone may use") }));
     if (providers.length === 0) body.append(h("div", { class: "hint", text: t("No provider is ready: add an API key or connect a local model first.") }));
     for (const p of providers) body.append(providerRow(p));

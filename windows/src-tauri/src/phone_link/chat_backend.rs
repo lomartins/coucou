@@ -13,13 +13,17 @@ use tokio::sync::mpsc::UnboundedSender;
 use super::chat::{BoxFuture, ChatBackend, ChatConfig, ChatFail, ModelOption};
 use crate::chat::Chat;
 use crate::settings::Settings;
-use crate::{chat, claude, log, openai_compat, secrets, Shared};
+use crate::{chat, claude, cli_relay, log, openai_compat, secrets, Shared};
+
+const HERMES: &str = "hermes";
 
 /// Most models the user can allow, and the longest model name taken.
 pub const MAX_ALLOWED: usize = 50;
 const MAX_MODEL_CHARS: usize = 200;
 
-const PROVIDERS: [&str; 7] = ["anthropic", "google", "openai", "openrouter", "ollama", "lmstudio", "custom"];
+// Hermes is the one that answers through its own tool (cli_relay.rs): started with no
+// toolset, it only answers, so a phone can chat with it and never make it run anything.
+const PROVIDERS: [&str; 8] = ["anthropic", "google", "openai", "openrouter", "ollama", "lmstudio", "custom", "hermes"];
 
 pub struct AppChat {
     app: AppHandle,
@@ -51,6 +55,8 @@ impl ChatBackend for AppChat {
             let ready = match key_name(provider) {
                 Some(claude::KEY) => claude::ready(),
                 Some(key) => secrets::present(key),
+                // No key to have: its tool must be installed and its switch on.
+                None if provider == HERMES => cli_relay::uses_subscription(&settings, provider),
                 None => true,
             };
             if !ready {
@@ -99,6 +105,7 @@ pub fn provider_name(provider: &str) -> String {
         "openrouter" => "OpenRouter".into(),
         "ollama" => "Ollama".into(),
         "lmstudio" => "LM Studio".into(),
+        HERMES => "Hermes".into(),
         _ => "Custom server".into(),
     }
 }
@@ -167,6 +174,14 @@ mod tests {
         assert_eq!(parse_model_id("openai/gpt-4o"), Some(("openai", "gpt-4o")));
         assert_eq!(parse_model_id("openrouter/openrouter/auto"), Some(("openrouter", "openrouter/auto")));
         assert_eq!(parse_model_id("ollama/llama3.2:latest"), Some(("ollama", "llama3.2:latest")));
+        // Hermes' models name the provider it goes through, then the model.
+        assert_eq!(parse_model_id("hermes/anthropic:claude-opus-5-5"), Some(("hermes", "anthropic:claude-opus-5-5")));
+        assert_eq!(parse_model_id("hermes/opencode-go:muse-spark-1.3-contributor"), Some(("hermes", "opencode-go:muse-spark-1.3-contributor")));
+        assert_eq!(provider_name("hermes"), "Hermes");
+        assert_eq!(key_name("hermes"), None);
+        assert!(!is_local("hermes"));
+        // The tools that keep their own model have no model to name: not offered to the phone.
+        assert_eq!(parse_model_id("cursor/x"), None);
         for bad in ["", "openai", "openai/", "openai/ ", "nope/gpt", "OpenAI/gpt", "openai/a\nb", &format!("openai/{}", "x".repeat(201))] {
             assert_eq!(parse_model_id(bad), None, "{bad:?}");
         }
