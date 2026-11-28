@@ -11,7 +11,7 @@ import { ICONS } from "./icons";
 import { renderMarkdown } from "./markdown";
 import { Bridge, onEvent, type ChatContext, type ModelInfo } from "../core/bridge";
 import {
-  activeModel, pickModel, providerDef, visibleProviders, withModel, type ProviderDef,
+  activeModel, choosesModel, pickModel, providerDef, visibleProviders, withModel, type ProviderDef,
 } from "../core/providers";
 import { Sound } from "../core/sound";
 import { chipLabel, loadSubscriptions, subscribedProviders, subscription } from "../core/subscriptions";
@@ -79,11 +79,45 @@ interface Picker {
   readonly isOpen: boolean;
 }
 
+/**
+ * Makes the wheel scroll `box` along `axis` (a vertical wheel moves the chips
+ * sideways). Taken over here so the list moves whatever the webview does with
+ * a wheel turned over a box of buttons; a box with nothing to scroll leaves the wheel alone.
+ */
+function wheelScrolls(box: HTMLElement, axis: "x" | "y") {
+  box.addEventListener(
+    "wheel",
+    (e) => {
+      const ev = e as WheelEvent;
+      const room = axis === "y" ? box.scrollHeight > box.clientHeight : box.scrollWidth > box.clientWidth;
+      if (!room || ev.ctrlKey) return;
+      // Pixels, or lines (Firefox-style wheels), or pages.
+      const unit = ev.deltaMode === 1 ? 16 : ev.deltaMode === 2 ? box.clientHeight : 1;
+      const delta = (axis === "y" ? ev.deltaY : ev.deltaX || ev.deltaY) * unit;
+      if (axis === "y") box.scrollTop += delta;
+      else box.scrollLeft += delta;
+      ev.preventDefault();
+    },
+    { passive: false },
+  );
+}
+
 /** Provider chips, then the chosen provider's models — ModelPickerView. */
 function buildPicker(onChange: () => void): Picker {
+  // The chips are one row that scrolls sideways; the close button stays put beside it,
+  // since the chat bar and the model button give way to the list while it is open.
   const chips = h("div", { class: "picker-chips" });
+  const closeBtn = h("button", { class: "picker-close", title: t("Close") }, svg(ICONS.xmark, 9));
   const list = h("div", { class: "picker-list" });
-  const el = h("div", { class: "picker" }, chips, h("div", { class: "picker-rule" }), list);
+  const el = h(
+    "div",
+    { class: "picker", tabindex: "-1" },
+    h("div", { class: "picker-head" }, chips, closeBtn),
+    h("div", { class: "picker-rule" }),
+    list,
+  );
+  wheelScrolls(list, "y");
+  wheelScrolls(chips, "x");
 
   /** Models already asked for, by provider; a model server is asked again each time. */
   const cache = new Map<string, ModelInfo[]>();
@@ -106,11 +140,15 @@ function buildPicker(onChange: () => void): Picker {
         saveSettings();
         Sound.play("pop");
         drawChips();
+        // The chip that was clicked is gone with the redraw: keep the keys (Escape) in the picker.
+        closeBtn.focus();
         void loadModels();
         onChange();
       });
       chips.append(chip);
     }
+    // The chips are one row that scrolls sideways: the provider in use is never out of sight.
+    chips.querySelector(".picker-chip.on")?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
 
   function status(text: string, withSettings = false) {
@@ -130,8 +168,8 @@ function buildPicker(onChange: () => void): Picker {
 
   function drawModels(p: ProviderDef, models: ModelInfo[]) {
     clear(list);
-    // Through a subscription, a tool other than Claude Code uses its own model ("").
-    const ownModel = subscription(p.id)?.on && p.id !== "anthropic";
+    // Through a subscription, a tool other than Claude Code and Hermes uses its own model ("").
+    const ownModel = subscription(p.id)?.on && !choosesModel(p.id);
     const current = ownModel ? "" : activeModel(State.settings);
     for (const m of models) {
       const on = m.id === current;
@@ -174,7 +212,7 @@ function buildPicker(onChange: () => void): Picker {
       const models = await Bridge.chatModels(p.id);
       if (ticket !== request) return;
       if (!p.urlField) cache.set(cacheKey, models);
-      const keep = subscribed && p.id !== "anthropic" ? null : pickModel(p, models.map((m) => m.id), activeModel(State.settings));
+      const keep = subscribed && !choosesModel(p.id) ? null : pickModel(p, models.map((m) => m.id), activeModel(State.settings));
       if (keep && keep !== activeModel(State.settings)) {
         State.settings = withModel(State.settings, p.id, keep);
         saveSettings();
@@ -191,6 +229,8 @@ function buildPicker(onChange: () => void): Picker {
     el.classList.add("on");
     drawChips();
     onChange();
+    // Escape is heard from inside the picker (the chat's text field is out of sight now).
+    closeBtn.focus();
     // Which subscriptions are on may have changed in Settings: ask, then list.
     void loadSubscriptions().then(() => {
       if (!isOpen) return;
@@ -206,6 +246,14 @@ function buildPicker(onChange: () => void): Picker {
     el.classList.remove("on");
     onChange();
   }
+
+  closeBtn.addEventListener("click", close);
+  el.addEventListener("keydown", (e) => {
+    if ((e as KeyboardEvent).key !== "Escape" || !isOpen) return;
+    e.preventDefault();
+    e.stopPropagation(); // Escape closes the picker, not the island
+    close();
+  });
 
   return {
     el,
@@ -252,9 +300,18 @@ export function buildPrompt(onHeightChange: () => void): ViewHost {
   if (HOST_OS === "windows") modelRow.prepend(mailBtn);
 
   const body = h("div", { class: "chat-body" });
+  let wasPicking = false;
   const picker = buildPicker(() => {
     body.classList.toggle("picking", picker.isOpen);
     drawModelButton();
+    // The picker's close button had the focus: give it back to the text field.
+    if (wasPicking && !picker.isOpen && State.view === "prompt") input.focus();
+    if (wasPicking !== picker.isOpen) {
+      // The card grows for the list, and comes back to the conversation's height after.
+      State.chatPicking = picker.isOpen;
+      onHeightChange();
+    }
+    wasPicking = picker.isOpen;
   });
   body.append(chipRow, log, picker.el, modelRow, bar);
   void loadSubscriptions().then(() => drawModelButton());

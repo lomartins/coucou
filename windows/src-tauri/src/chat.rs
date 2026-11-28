@@ -72,6 +72,21 @@ pub struct Turn {
 }
 
 impl Chat {
+    /// An id for the conversation in progress, for the servers that want one
+    /// (OpenCode's, see local_chat.rs). It is the same for every turn and new
+    /// after "New chat"; the part before the dash is random per run of the app.
+    pub fn session(&self) -> String {
+        static RUN: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+        let run = *RUN.get_or_init(|| {
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos() as u64)
+                .unwrap_or(0);
+            nanos ^ (u64::from(std::process::id()) << 40)
+        });
+        format!("coucou-{run:x}-{}", self.inner.lock().unwrap().epoch)
+    }
+
     pub fn reset(&self) {
         let mut c = self.inner.lock().unwrap();
         let epoch = c.epoch + 1;
@@ -174,6 +189,8 @@ pub fn model_for(settings: &Settings, provider: &str) -> String {
         .map(|m| m.trim().to_string())
         .filter(|m| !m.is_empty())
         .or_else(|| openai_compat::provider(provider).map(|p| p.default_model.to_string()))
+        // Hermes' list opens with this one, as the island shows it before a pick.
+        .or_else(|| (provider == "hermes").then(|| cli_relay::HERMES_DEFAULT_MODEL.to_string()))
         .unwrap_or_default()
 }
 
@@ -259,7 +276,9 @@ pub async fn send_for_phone(
 pub async fn models(settings: &Settings, provider: &str) -> Result<Vec<ModelInfo>, String> {
     let no_key = || crate::i18n::t("No API key — add it in Settings.");
     if cli_relay::uses_subscription(settings, provider) {
-        return Ok(cli_relay::models(provider));
+        // Hermes' list may ask `opencode models`, which takes a moment: not on the async threads.
+        let provider = provider.to_string();
+        return tokio::task::spawn_blocking(move || cli_relay::models(&provider)).await.map_err(|e| e.to_string());
     }
     if provider == ANTHROPIC {
         return claude::available_models().await;
@@ -377,6 +396,31 @@ mod tests {
         assert_eq!(model_for(&s, "openai"), "gpt-x");
         assert_eq!(model_for(&s, "ollama"), "llama3.2");
         assert_eq!(model_for(&s, "anthropic"), "claude-haiku-4-5");
+    }
+
+    #[test]
+    fn hermes_gets_the_saved_model_else_its_first_one() {
+        let mut s = Settings::default();
+        assert_eq!(model_for(&s, "hermes"), "anthropic:claude-opus-5-5");
+        s.chat_models.insert("hermes".into(), " opencode-go:muse-spark-1.3-contributor ".into());
+        assert_eq!(model_for(&s, "hermes"), "opencode-go:muse-spark-1.3-contributor");
+        // Hermes' choice never leaks into Claude's setting.
+        assert_eq!(model_for(&s, "anthropic"), claude::DEFAULT_MODEL);
+    }
+
+    #[test]
+    fn a_conversation_keeps_its_session_id_until_a_new_chat() {
+        let chat = Chat::default();
+        let first = chat.session();
+        let t = chat.begin("custom");
+        chat.commit(&t, json!({"role":"user","content":"q"}), json!({"role":"assistant","content":"a"}), "q", "a");
+        assert_eq!(chat.session(), first);
+        chat.reset();
+        let second = chat.session();
+        assert_ne!(second, first);
+        assert_eq!(chat.session(), second);
+        // Safe in a header: plain ASCII.
+        assert!(second.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'), "{second}");
     }
 
     #[test]

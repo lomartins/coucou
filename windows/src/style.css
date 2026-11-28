@@ -1304,8 +1304,8 @@ input[type="range"]::-webkit-slider-thumb {
   flex: 1 1 auto;
   min-height: 0;
   flex-direction: column;
-  gap: 8px;
-  padding: 10px;
+  gap: 6px;
+  padding: 8px 10px;
   border-radius: 12px;
   background: #16171b;
   border: 1px solid rgba(255, 255, 255, 0.06);
@@ -1320,13 +1320,71 @@ input[type="range"]::-webkit-slider-thumb {
   display: none;
 }
 
-.picker-chips {
+/* While the list is open it takes the room of the model button and the text
+   field: in the 240 px card that is the difference between two rows and six.
+   The picker's own close button (and Escape) bring them back. */
+.chat-body.picking .model-row,
+.chat-body.picking .chat-bar {
+  display: none;
+}
+
+/* The picker sits closer to the card's edges than the chat does, for the rows' sake. */
+.chat-body.picking {
+  padding-top: 8px;
+  padding-bottom: 8px;
+}
+
+.picker:focus {
+  outline: none;
+}
+
+.picker-head {
+  flex: 0 0 auto;
   display: flex;
-  flex-wrap: wrap;
+  align-items: center;
   gap: 6px;
 }
 
+/* One row that scrolls sideways, never wrapping onto a second line. */
+.picker-chips {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 6px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+.picker-chips::-webkit-scrollbar {
+  display: none;
+}
+
+.picker-close {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.06);
+  color: #8a8f98;
+  cursor: default;
+}
+
+.picker-close:hover,
+.picker-close:focus-visible {
+  background: rgba(255, 255, 255, 0.14);
+  color: #c8cdd4;
+}
+
 .picker-chip {
+  flex: 0 0 auto;
+  white-space: nowrap;
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -1366,21 +1424,46 @@ input[type="range"]::-webkit-slider-thumb {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
   gap: 2px;
+  /* A thin thumb you can see: the list is longer than the room it has. Drawn by
+     the ::-webkit-scrollbar rules alone: with scrollbar-width set as well, WebKitGTK
+     takes the system's overlay bar, which stays hidden until the list is scrolled. */
+  padding-right: 4px;
+}
+
+.picker-list::-webkit-scrollbar {
+  width: 6px;
+}
+
+.picker-list::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.picker-list::-webkit-scrollbar-thumb {
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.35);
+}
+
+.picker-list::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.5);
 }
 
 .picker-model {
+  /* Rows keep their height and the list scrolls; they never squeeze to fit. */
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 8px;
+  min-height: 24px;
+  padding: 4px 8px;
   border: 0;
   border-radius: 6px;
   background: transparent;
   color: #c8cdd4;
-  font: 400 12px var(--font);
+  font: 400 12px/16px var(--font);
   text-align: left;
   cursor: default;
 }

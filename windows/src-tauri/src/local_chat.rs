@@ -117,6 +117,20 @@ fn usual_address(id: &str) -> Option<String> {
     }
 }
 
+/// OpenCode's own hosts (opencode.ai and its subdomains, such as the Go plan's
+/// opencode.ai/zen/go). They refuse a chat request with no session id.
+fn is_opencode_host(url: &Url) -> bool {
+    url.host_str()
+        .map(|host| host.trim_end_matches('.').to_ascii_lowercase())
+        .is_some_and(|host| host == "opencode.ai" || host.ends_with(".opencode.ai"))
+}
+
+/// The session id that server wants, as a header: any value, as long as it is
+/// the same through one conversation. None for every other server.
+fn session_header(url: &Url, session: &str) -> Option<String> {
+    is_opencode_host(url).then(|| session.to_string())
+}
+
 fn bearer(key: Option<&str>) -> String {
     format!("Bearer {}", key.filter(|k| !k.is_empty()).unwrap_or(NO_KEY))
 }
@@ -285,7 +299,9 @@ pub async fn send_with(
     let user = json!({ "role": "user", "content": user_text(turn.first, context.as_ref(), &query) });
     let body = request_body(model, &chat::system_prompt(false), &turn.history, &user);
 
-    let answer = stream(&base, server.key.as_deref(), model, &body, on_delta).await?;
+    // One id per conversation (it changes with "New chat"), made by chat.rs.
+    let session = session_header(&base, &chat.session());
+    let answer = stream(&base, server.key.as_deref(), session.as_deref(), model, &body, on_delta).await?;
     if answer.is_empty() {
         return Err(t("No response text."));
     }
@@ -340,13 +356,18 @@ fn progressive_filter(text: &str) -> String {
 async fn stream(
     base: &Url,
     key: Option<&str>,
+    session: Option<&str>,
     model: &str,
     body: &Value,
     mut on_delta: impl FnMut(String),
 ) -> Result<String, String> {
-    let mut reply = net::client(base, Duration::from_secs(300))?
+    let mut request = net::client(base, Duration::from_secs(300))?
         .post(net::join(base, "v1/chat/completions"))
-        .header("Authorization", bearer(key))
+        .header("Authorization", bearer(key));
+    if let Some(session) = session {
+        request = request.header("x-opencode-session", session);
+    }
+    let mut reply = request
         .json(body)
         .send()
         .await
@@ -407,6 +428,23 @@ mod tests {
         net::normalise_server_url(s).unwrap()
     }
 
+    /// Like `serve_once`, but hands back the request head it received.
+    fn serve_capturing(body: Vec<u8>) -> (String, std::sync::mpsc::Receiver<String>) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let (mut conn, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 8192];
+            let n = conn.read(&mut buf).unwrap_or(0);
+            let _ = tx.send(String::from_utf8_lossy(&buf[..n]).into_owned());
+            let _ = conn.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n");
+            let _ = conn.write_all(&body);
+        });
+        (url, rx)
+    }
+
     #[test]
     fn only_content_deltas_are_taken_from_the_event_stream() {
         let line = r#"data: {"choices":[{"delta":{"content":"Hel"}}]}"#;
@@ -443,6 +481,36 @@ mod tests {
         assert_eq!(body["model"], "llama3.2");
         assert_eq!(body["messages"].as_array().unwrap().len(), 4);
         assert_eq!(body["messages"][0]["role"], "system");
+    }
+
+    #[test]
+    fn only_opencode_hosts_get_a_session_header() {
+        for yes in ["https://opencode.ai/zen/go", "https://zen.opencode.ai", "https://OpenCode.AI/zen/go", "https://opencode.ai.:443/x"] {
+            assert!(is_opencode_host(&url(yes)), "{yes}");
+        }
+        for no in [
+            "https://notopencode.ai",
+            "https://opencode.ai.evil.com",
+            "https://evil.com/opencode.ai",
+            "https://user.example/?h=opencode.ai",
+            "http://localhost:11434",
+            "http://127.0.0.1:1234",
+        ] {
+            assert!(!is_opencode_host(&url(no)), "{no}");
+        }
+        assert_eq!(session_header(&url("https://opencode.ai/zen/go"), "s-1").as_deref(), Some("s-1"));
+        assert_eq!(session_header(&url("http://localhost:11434"), "s-1"), None);
+    }
+
+    #[test]
+    fn the_session_header_is_sent_only_when_given() {
+        let seen = |session: Option<&str>| {
+            let (u, rx) = serve_capturing(b"data: [DONE]\n".to_vec());
+            block_on(stream(&url(&u), None, session, "m", &json!({}), |_| {})).unwrap();
+            rx.recv_timeout(Duration::from_secs(5)).unwrap().to_ascii_lowercase()
+        };
+        assert!(seen(Some("coucou-abc-1")).contains("x-opencode-session: coucou-abc-1"));
+        assert!(!seen(None).contains("x-opencode-session"));
     }
 
     #[test]
@@ -506,7 +574,7 @@ mod tests {
         body.push_str("data: [DONE]\n\n");
         let u = serve_once("200 OK", "Content-Type: text/event-stream\r\n", body.into_bytes());
         let mut seen = Vec::new();
-        let answer = block_on(stream(&url(&u), None, "m", &json!({}), |v| seen.push(v))).unwrap();
+        let answer = block_on(stream(&url(&u), None, None, "m", &json!({}), |v| seen.push(v))).unwrap();
         assert_eq!(answer, "## Answer\n\n- **item 1**\n```python\nprint('hello')\n```");
         assert_eq!(seen.last().unwrap(), &answer);
         assert!(seen.iter().all(|v| !v.contains("step") && !v.contains("internal")));
@@ -515,19 +583,19 @@ mod tests {
     #[test]
     fn stream_errors_say_what_happened() {
         let u = serve_once("404 Not Found", "Content-Length: 2\r\n", b"{}".to_vec());
-        let err = block_on(stream(&url(&u), None, "unknown-model", &json!({}), |_| {})).unwrap_err();
+        let err = block_on(stream(&url(&u), None, None, "unknown-model", &json!({}), |_| {})).unwrap_err();
         assert_eq!(err, "unknown-model isn't installed. Pick another model above the chat box.");
         let body = br#"{"error":{"message":"context too long"}}"#;
         let u = serve_once("400 Bad Request", &format!("Content-Length: {}\r\n", body.len()), body.to_vec());
-        assert_eq!(block_on(stream(&url(&u), None, "m", &json!({}), |_| {})).unwrap_err(), "context too long");
+        assert_eq!(block_on(stream(&url(&u), None, None, "m", &json!({}), |_| {})).unwrap_err(), "context too long");
         let u = serve_once("200 OK", "", b"data: {\"error\":{\"message\":\"crashed\"}}\n".to_vec());
-        assert_eq!(block_on(stream(&url(&u), None, "m", &json!({}), |_| {})).unwrap_err(), "crashed");
+        assert_eq!(block_on(stream(&url(&u), None, None, "m", &json!({}), |_| {})).unwrap_err(), "crashed");
     }
 
     #[test]
     fn an_endless_line_is_cut_off() {
         let u = serve_once("200 OK", "", vec![b'x'; MAX_LINE + 10]);
-        let err = block_on(stream(&url(&u), None, "m", &json!({}), |_| {})).unwrap_err();
+        let err = block_on(stream(&url(&u), None, None, "m", &json!({}), |_| {})).unwrap_err();
         assert_eq!(err, "The server's answer is too large.");
     }
 

@@ -24,7 +24,10 @@ use crate::{platform, settings};
 
 /// The models offered in the picker without a key. Claude Code takes these ids
 /// as they are, and so does the API once a key is added.
-const MODELS: [(&str, &str); 3] = [
+const MODELS: [(&str, &str); 6] = [
+    ("claude-opus-5-5", "Claude Opus 5.5"),
+    ("claude-sonnet-5-5", "Claude Sonnet 5.5"),
+    ("claude-haiku-5-5", "Claude Haiku 5.5"),
     ("claude-opus-5", "Claude Opus 5"),
     ("claude-sonnet-5", "Claude Sonnet 5"),
     ("claude-haiku-4-5", "Claude Haiku 4.5"),
@@ -129,9 +132,27 @@ fn args(request: &Request<'_>) -> Vec<OsString> {
     out
 }
 
+/// The `result` object of what `claude -p --output-format json` printed. Claude
+/// Code 2.1 prints an array of events (system, assistant, rate limits…, then the
+/// result); earlier versions printed the result alone. A plain object is taken
+/// as it is, so a run that fails before any event still carries its error.
+pub fn result_event(json: Value) -> Option<Value> {
+    match json {
+        Value::Object(_) => Some(json),
+        Value::Array(events) => events
+            .into_iter()
+            .rev()
+            .find(|e| e.get("type").and_then(Value::as_str) == Some("result")),
+        _ => None,
+    }
+}
+
 /// The answer's text from `claude -p --output-format json`.
 fn parse(stdout: &[u8]) -> Result<String, String> {
-    let json: Value = serde_json::from_slice(stdout).map_err(|_| t("Claude Code gave no answer."))?;
+    let json = serde_json::from_slice::<Value>(stdout)
+        .ok()
+        .and_then(result_event)
+        .ok_or_else(|| t("Claude Code gave no answer."))?;
     let result = json.get("result").and_then(Value::as_str).unwrap_or("").trim();
     if json.get("is_error").and_then(Value::as_bool).unwrap_or(false) {
         let why = if result.is_empty() { t("Claude Code could not answer.") } else { result.to_string() };
@@ -220,6 +241,21 @@ mod tests {
     }
 
     #[test]
+    fn the_event_array_of_claude_code_2_1_gives_its_result() {
+        let events = br#"[{"type":"system"},{"type":"result","result":"Yo","is_error":false}]"#;
+        assert_eq!(parse(events).unwrap(), "Yo");
+        // The result is not always last, and the last one counts.
+        let events = br#"[{"type":"result","result":"old"},{"type":"result","result":" New "},{"type":"rate_limit_event"}]"#;
+        assert_eq!(parse(events).unwrap(), "New");
+        let failed = br#"[{"type":"system"},{"type":"result","is_error":true,"result":"Not logged in"}]"#;
+        assert_eq!(parse(failed).unwrap_err(), "Not logged in");
+        // Events and no result: nothing to show.
+        assert_eq!(parse(br#"[{"type":"system"},{"type":"assistant"}]"#).unwrap_err(), "Claude Code gave no answer.");
+        assert_eq!(parse(b"[]").unwrap_err(), "Claude Code gave no answer.");
+        assert_eq!(parse(br#"[{"type":"result","result":"  "}]"#).unwrap_err(), "No response text.");
+    }
+
+    #[test]
     fn the_prompt_carries_the_history_then_the_context_then_the_question() {
         assert_eq!(chat_prompt(&[], true, None, "q"), "q");
         let history = vec![json!({"role":"user","content":"a"}), json!({"role":"assistant","content":"b"})];
@@ -238,6 +274,9 @@ mod tests {
     #[test]
     fn the_picker_offers_the_same_models_as_the_settings() {
         let ids: Vec<String> = models().into_iter().map(|m| m.id).collect();
-        assert_eq!(ids, ["claude-opus-5", "claude-sonnet-5", "claude-haiku-4-5"]);
+        assert_eq!(
+            ids,
+            ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-opus-5", "claude-sonnet-5", "claude-haiku-4-5"]
+        );
     }
 }

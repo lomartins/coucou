@@ -113,6 +113,10 @@ export const VIEW_LAYOUTS: Record<IslandViewName, ViewLayout> = {
 /** The question view with options to pick from: room for two rows of them. */
 export const QUESTION_PICKER_H = 200;
 
+/** The chat card while its model picker is open: the tallest the chat gets, so the
+ * list shows half a dozen models instead of two. */
+export const CHAT_PICKER_H = 300;
+
 /** Chat view grows with the conversation — IslandContainer.chatPromptHeight. */
 export function chatPromptHeight(messageCount: number): number {
   return Math.min(300, 240 + messageCount * 40);

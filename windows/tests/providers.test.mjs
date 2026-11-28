@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  PROVIDERS, activeModel, isLoopbackHost, pickModel, providerDef, urlExposure, visibleProviders, withModel,
+  PROVIDERS, SUBSCRIPTION_ONLY, activeModel, choosesModel, isLoopbackHost, pickModel, providerDef, urlExposure, visibleProviders, withModel,
 } from "../src/core/providers.ts";
 import { DEFAULT_SETTINGS } from "../src/core/state.ts";
 
@@ -12,7 +12,7 @@ const settings = (over = {}) => ({ ...DEFAULT_SETTINGS, ...over });
 
 test("the ids and key names match the Rust side and the Mac", () => {
   assert.deepEqual(PROVIDERS.map((p) => p.id), [
-    "anthropic", "google", "openai", "openrouter", "ollama", "lmstudio", "custom", "cursor", "copilot",
+    "anthropic", "google", "openai", "openrouter", "ollama", "lmstudio", "custom", "cursor", "copilot", "hermes",
   ]);
   // Cursor and Copilot answer only through the subscription: no key, no address.
   assert.equal(providerDef("cursor").key, null);
@@ -51,6 +51,29 @@ test("Cursor and Copilot show once their subscription is on, or while in use", (
   assert.deepEqual(ids(settings(), new Set(["cursor"])), ["anthropic", "google", "openai", "openrouter", "cursor"]);
   assert.deepEqual(ids(settings({ chatSubscriptions: { copilot: true } })), ["anthropic", "google", "openai", "openrouter", "copilot"]);
   assert.deepEqual(ids(settings({ chatProvider: "copilot" })), ["anthropic", "google", "openai", "openrouter", "copilot"]);
+});
+
+test("Hermes is a subscription-only provider whose models are provider:model", () => {
+  const hermes = providerDef("hermes");
+  assert.equal(hermes.name, "Hermes");
+  assert.equal(hermes.accent, "#C084FC");
+  assert.equal(hermes.key, null);
+  assert.equal(hermes.urlField, null);
+  assert.equal(hermes.defaultModel, "anthropic:claude-opus-5-5");
+  assert.ok(SUBSCRIPTION_ONLY.includes("hermes"));
+  // Shown once its switch is on, or while in use; never before.
+  const ids = (s, on) => visibleProviders(s, on).map((p) => p.id);
+  assert.ok(!ids(settings()).includes("hermes"));
+  assert.ok(ids(settings(), new Set(["hermes"])).includes("hermes"));
+  assert.ok(ids(settings({ chatProvider: "hermes" })).includes("hermes"));
+  // What the picker saves is what Rust reads (chat_models.hermes).
+  assert.equal(activeModel(settings({ chatProvider: "hermes" })), "anthropic:claude-opus-5-5");
+  const s = withModel(settings({ chatProvider: "hermes" }), "hermes", "opencode-go:muse-spark-1.3-contributor");
+  assert.equal(s.chatModels.hermes, "opencode-go:muse-spark-1.3-contributor");
+  assert.equal(activeModel(s), "opencode-go:muse-spark-1.3-contributor");
+  assert.equal(s.model, "claude-opus-5");
+  // Claude Code and Hermes take a model from the picker; the other tools keep their own.
+  assert.deepEqual(["anthropic", "hermes", "google", "openai", "cursor", "copilot"].map(choosesModel), [true, true, false, false, false, false]);
 });
 
 test("the saved model is kept when offered, else a sensible one is picked", () => {

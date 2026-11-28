@@ -372,7 +372,7 @@ function planSection(status: HookStatus): HTMLElement {
 
 /** The plan people know, by provider. */
 const SUBSCRIPTION_NAMES: Record<string, string> = {
-  anthropic: "Claude", google: "Google Gemini", openai: "ChatGPT", cursor: "Cursor", copilot: "GitHub Copilot",
+  anthropic: "Claude", google: "Google Gemini", openai: "ChatGPT", cursor: "Cursor", copilot: "GitHub Copilot", hermes: "Hermes",
 };
 
 /**
@@ -713,6 +713,9 @@ const LOCAL: Record<LocalId, { name: string; usual: string }> = {
   custom: { name: N_("OpenAI-compatible"), usual: "" },
 };
 
+/** The OpenCode Go plan's OpenAI-compatible address (the "OpenCode Go" preset). */
+const OPENCODE_GO_URL = "https://opencode.ai/zen/go";
+
 /** What an address means for the user's data, as a hint line. */
 function exposureNotice(url: string, withKey: boolean): HTMLElement | null {
   switch (urlExposure(url)) {
@@ -841,7 +844,19 @@ function localSection(customKey: boolean): HTMLElement {
       connect.disabled = false;
     });
 
-    block.append(h("div", { class: "row" }, label, input, connect));
+    // OpenCode Go speaks the OpenAI API: one click fills its address. The key is still
+    // pasted below by the user; nothing is read from anywhere.
+    const preset = id === "custom"
+      ? h("button", {
+          text: "OpenCode Go",
+          onclick: () => {
+            input.value = OPENCODE_GO_URL;
+            showExposure();
+            input.focus();
+          },
+        })
+      : null;
+    block.append(h("div", { class: "row" }, label, input, preset, connect));
     if (id === "custom") block.append(h("div", { class: "row" }, h("label", { text: "" }), key));
     block.append(status, exposure);
     showExposure();

@@ -2,8 +2,8 @@
 // subscriptions, as on the Mac: CLIRelay.swift). With the switch on, the chat
 // is answered by the provider's official terminal tool, signed in with the
 // user's own account: Claude Code (claude_code.rs), Antigravity CLI or Gemini
-// CLI, Codex CLI, Cursor CLI and GitHub Copilot CLI. Coucou reads no
-// credential and makes no network call of its own.
+// CLI, Codex CLI, Cursor CLI, GitHub Copilot CLI and the user's Hermes agent.
+// Coucou reads no credential and makes no network call of its own.
 //
 // Each run is kept apart from the user's sessions and can only answer: plan,
 // ask or read-only modes, no shell, no edits, no user hooks, MCP servers,
@@ -11,12 +11,15 @@
 // resume, in an empty folder of Coucou's. Web search for the chat only: a
 // dropped file is read with no web at all (a file written to steer the model
 // could otherwise send what it reads to a website). Claude Code reads the file
-// itself; the other tools get a text file's contents in the prompt.
+// itself; the other tools get a text file's contents in the prompt. Hermes
+// loads tools and approves shell commands on its own unless it is told not to,
+// so it is always started with `--safe-mode` and an empty toolset (`-t ""`).
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::time::Duration;
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -43,6 +46,7 @@ pub enum Cli {
     Codex,
     Cursor,
     Copilot,
+    Hermes,
 }
 
 impl Cli {
@@ -54,6 +58,7 @@ impl Cli {
             Cli::Codex => "Codex CLI",
             Cli::Cursor => "Cursor CLI",
             Cli::Copilot => "Copilot CLI",
+            Cli::Hermes => "Hermes",
         }
     }
 
@@ -66,6 +71,7 @@ impl Cli {
             Cli::Codex => &["codex"],
             Cli::Cursor => &["cursor-agent", "agent"],
             Cli::Copilot => &["copilot"],
+            Cli::Hermes => &["hermes"],
         }
     }
 
@@ -78,6 +84,7 @@ impl Cli {
             Cli::Codex => "codex login",
             Cli::Cursor => "cursor-agent login",
             Cli::Copilot => "copilot",
+            Cli::Hermes => "hermes setup",
         }
     }
 
@@ -89,6 +96,7 @@ impl Cli {
             Cli::Codex => "https://developers.openai.com/codex/cli",
             Cli::Cursor => "https://cursor.com/cli",
             Cli::Copilot => "https://docs.github.com/copilot/how-tos/copilot-cli",
+            Cli::Hermes => "https://hermes-agent.nousresearch.com/docs",
         }
     }
 
@@ -99,7 +107,7 @@ impl Cli {
 }
 
 /// The providers listed under "Your AI subscriptions", in order.
-pub const PROVIDERS: [&str; 5] = ["anthropic", "google", "openai", "cursor", "copilot"];
+pub const PROVIDERS: [&str; 6] = ["anthropic", "google", "openai", "cursor", "copilot", "hermes"];
 
 /// The tools that answer for `provider`, the preferred one first. Empty: API only.
 pub fn clis_for(provider: &str) -> &'static [Cli] {
@@ -109,13 +117,14 @@ pub fn clis_for(provider: &str) -> &'static [Cli] {
         "openai" => &[Cli::Codex],
         "cursor" => &[Cli::Cursor],
         "copilot" => &[Cli::Copilot],
+        "hermes" => &[Cli::Hermes],
         _ => &[],
     }
 }
 
-/// Cursor and Copilot have no API here: they answer only through the subscription.
+/// Cursor, Copilot and Hermes have no API here: they answer only through their tool.
 pub fn subscription_only(provider: &str) -> bool {
-    matches!(provider, "cursor" | "copilot")
+    matches!(provider, "cursor" | "copilot" | "hermes")
 }
 
 fn key_for(provider: &str) -> Option<&'static str> {
@@ -141,7 +150,7 @@ pub fn uses_subscription(settings: &Settings, provider: &str) -> bool {
         return *on;
     }
     // Never chosen: on when there is no key to use instead (what 0.5.5 did for
-    // Claude), and for Cursor and Copilot once their tool is installed.
+    // Claude), and for Cursor, Copilot and Hermes once their tool is installed.
     if subscription_only(provider) {
         return installed(provider).is_some();
     }
@@ -181,13 +190,145 @@ pub fn status(settings: &Settings) -> Vec<Status> {
         .collect()
 }
 
-/// The models offered in the picker: Claude Code's, else the tool's own choice.
+/// What Hermes is asked when the chat has no model saved for it yet.
+pub const HERMES_DEFAULT_MODEL: &str = "anthropic:claude-opus-5-5";
+
+/// The models offered in the picker: Claude Code's, Hermes's, else the tool's own choice.
 pub fn models(provider: &str) -> Vec<ModelInfo> {
     if provider == "anthropic" {
         return claude_code::models();
     }
+    if provider == "hermes" {
+        return hermes_models();
+    }
     let tool = installed(provider).map(|(cli, _)| cli).unwrap_or(clis_for(provider)[0]);
     vec![ModelInfo { id: String::new(), label: tf("The model chosen in {tool}", &[("tool", tool.name())]) }]
+}
+
+// ── Hermes' models ────────────────────────────────────────────────────────────
+//
+// Hermes names a model by its provider and its name; the id Coucou keeps is
+// both, `provider:model`, cut at the first colon (a model's own name may hold
+// more colons). Claude's three come from the user's Anthropic login in Hermes,
+// and the OpenCode Go ones from `opencode models` when that tool is installed.
+
+const HERMES_CLAUDE: [(&str, &str); 3] = [
+    ("anthropic:claude-opus-5-5", "Claude Opus 5.5"),
+    ("anthropic:claude-sonnet-5-5", "Claude Sonnet 5.5"),
+    ("anthropic:claude-haiku-5-5", "Claude Haiku 5.5"),
+];
+
+/// What the picker shows when `opencode models` can't be asked.
+const OPENCODE_GO_FALLBACK: [(&str, &str); 2] = [
+    ("opencode-go:muse-spark-1.3-contributor", "Muse Spark 1.3 (OpenCode Go)"),
+    ("opencode-go:claude-haiku-5-5", "Claude Haiku 5.5 (OpenCode Go)"),
+];
+
+/// How long `opencode models` may take before the fallback list is used.
+const OPENCODE_TIMEOUT: Duration = Duration::from_secs(4);
+
+/// The Go models once `opencode models` answered, kept for the life of the process.
+static OPENCODE_GO: OnceLock<Vec<ModelInfo>> = OnceLock::new();
+
+fn hermes_models() -> Vec<ModelInfo> {
+    let mut out: Vec<ModelInfo> =
+        HERMES_CLAUDE.iter().map(|(id, label)| ModelInfo { id: (*id).into(), label: (*label).into() }).collect();
+    out.extend(opencode_go_models());
+    out
+}
+
+fn opencode_go_models() -> Vec<ModelInfo> {
+    if let Some(cached) = OPENCODE_GO.get() {
+        return cached.clone();
+    }
+    let listed = platform::cli_candidates("opencode")
+        .into_iter()
+        .next()
+        .and_then(|exe| run_with_timeout(&exe, &["models"], OPENCODE_TIMEOUT))
+        .map(|text| opencode_go_from_lines(&text))
+        .filter(|models| !models.is_empty());
+    match listed {
+        // A failed or empty call is not remembered: the tool may be installed or signed in later.
+        Some(models) => OPENCODE_GO.get_or_init(|| models).clone(),
+        None => OPENCODE_GO_FALLBACK.iter().map(|(id, label)| ModelInfo { id: (*id).into(), label: (*label).into() }).collect(),
+    }
+}
+
+/// `opencode models` prints one `provider/model` per line: the Go plan's ones,
+/// the muse-spark models first (what the user reaches for), the rest as listed.
+fn opencode_go_from_lines(text: &str) -> Vec<ModelInfo> {
+    let names: Vec<&str> = text
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("opencode-go/"))
+        .filter(|name| !name.is_empty() && !name.contains(char::is_whitespace))
+        .collect();
+    let (mut first, rest): (Vec<&str>, Vec<&str>) = names.into_iter().partition(|name| name.starts_with("muse-spark"));
+    // Newest first: 1.3 before 1.2, whatever order the tool lists them in.
+    first.sort_unstable_by(|a, b| b.cmp(a));
+    first
+        .into_iter()
+        .chain(rest)
+        .map(|name| ModelInfo { id: format!("opencode-go:{name}"), label: format!("{} (OpenCode Go)", readable(name)) })
+        .collect()
+}
+
+/// `claude-haiku-5-5` as "Claude Haiku 5.5": words capitalised, a run of bare
+/// numbers read as one version. The `-contributor` tier of a model's id is not
+/// part of its name.
+fn readable(id: &str) -> String {
+    let id = id.strip_suffix("-contributor").unwrap_or(id);
+    let mut words: Vec<String> = Vec::new();
+    let mut last_was_number = false;
+    for part in id.split('-') {
+        let number = !part.is_empty() && part.chars().all(|c| c.is_ascii_digit());
+        if number && last_was_number {
+            let previous = words.last_mut().expect("a number follows another");
+            previous.push('.');
+            previous.push_str(part);
+        } else if matches!(part, "gpt" | "glm") {
+            words.push(part.to_uppercase());
+        } else {
+            let mut chars = part.chars();
+            words.push(chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default());
+        }
+        last_was_number = number;
+    }
+    words.join(" ")
+}
+
+/// Runs `exe args` and returns its stdout if it exits in time with success.
+fn run_with_timeout(exe: &Path, args: &[&str], timeout: Duration) -> Option<String> {
+    let mut cmd = std::process::Command::new(exe);
+    cmd.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+    platform::no_console(&mut cmd);
+    let mut child = cmd.spawn().ok()?;
+    // The list is a few hundred bytes: the pipe never fills while we wait.
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(25)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    };
+    if !status.success() {
+        return None;
+    }
+    use std::io::Read;
+    let mut text = String::new();
+    child.stdout.take()?.read_to_string(&mut text).ok()?;
+    Some(text)
+}
+
+/// Provider and model of a Hermes model id, cut at the first colon. An id with
+/// no colon (nothing saved, or a stale one) names neither: Hermes then uses its own.
+fn hermes_model(id: &str) -> Option<(&str, &str)> {
+    let (provider, model) = id.split_once(':')?;
+    (!provider.is_empty() && !model.is_empty()).then_some((provider, model))
 }
 
 // ── One run ───────────────────────────────────────────────────────────────────
@@ -215,6 +356,17 @@ fn args(cli: Cli, r: &Request<'_>, prompt_arg: bool) -> Vec<OsString> {
     let mut out: Vec<String> = Vec::new();
     match cli {
         Cli::Claude => unreachable!("Claude Code runs through claude_code.rs"),
+        Cli::Hermes => {
+            // `--safe-mode` and the empty toolset keep Hermes from loading tools and
+            // approving shell commands by itself: it only answers. The prompt is on stdin.
+            out.extend(
+                ["chat", "--query-file", "-", "--format", "stream-json", "--safe-mode", "-t", "", "--source", "tool"]
+                    .map(String::from),
+            );
+            if let Some((provider, name)) = model.and_then(hermes_model) {
+                out.extend(["--provider".into(), provider.to_string(), "-m".into(), name.to_string()]);
+            }
+        }
         Cli::Gemini => {
             // Plan mode: read-only tools and Google search, nothing that writes or runs.
             if prompt_arg {
@@ -271,7 +423,8 @@ fn args(cli: Cli, r: &Request<'_>, prompt_arg: bool) -> Vec<OsString> {
             }
         }
     }
-    if let Some(model) = model {
+    // Hermes took its model above, as `--provider` and `-m`.
+    if let (Some(model), false) = (model, cli == Cli::Hermes) {
         out.extend(["--model".into(), model.to_string()]);
     }
     if cli == Cli::Codex {
@@ -280,7 +433,7 @@ fn args(cli: Cli, r: &Request<'_>, prompt_arg: bool) -> Vec<OsString> {
     out.into_iter().map(OsString::from).collect()
 }
 
-/// Whether the prompt goes in on stdin: Codex always; Gemini, Cursor and
+/// Whether the prompt goes in on stdin: Codex and Hermes always; Gemini, Cursor and
 /// Copilot when they are npm's `.cmd` shims; Antigravity never.
 fn prompt_on_stdin(cli: Cli, exe: &Path) -> bool {
     let shim = exe
@@ -288,7 +441,7 @@ fn prompt_on_stdin(cli: Cli, exe: &Path) -> bool {
         .and_then(|e| e.to_str())
         .is_some_and(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat"));
     match cli {
-        Cli::Codex | Cli::Claude => true,
+        Cli::Codex | Cli::Claude | Cli::Hermes => true,
         Cli::Antigravity => false,
         Cli::Gemini | Cli::Cursor | Cli::Copilot => shim,
     }
@@ -346,6 +499,7 @@ fn parse(cli: Cli, stdout: &[u8], stderr: &[u8], success: bool) -> Result<String
         Cli::Claude | Cli::Cursor => parse_result_object(cli, stdout),
         Cli::Gemini | Cli::Antigravity => parse_response_object(cli, stdout, stderr),
         Cli::Codex => parse_codex_events(cli, stdout),
+        Cli::Hermes => parse_hermes_result(stdout),
         Cli::Copilot => {
             let text = String::from_utf8_lossy(stdout).trim().to_string();
             if success && !text.is_empty() { Ok(text) } else { Err(Failure::NoAnswer) }
@@ -392,6 +546,24 @@ fn parse_result_object(cli: Cli, stdout: &[u8]) -> Result<String, Failure> {
     if text.is_empty() { Err(Failure::NoAnswer) } else { Ok(text) }
 }
 
+/// `hermes chat --format stream-json`: one JSON event per line, the last of them
+/// `{"type":"result","exit_code":0,"text":"…"}`. A non-zero exit code is a
+/// failure, and its text says why.
+fn parse_hermes_result(stdout: &[u8]) -> Result<String, Failure> {
+    let text = String::from_utf8_lossy(stdout);
+    let result = text
+        .lines()
+        .rev()
+        .filter_map(|line| serde_json::from_str::<Value>(line.trim()).ok())
+        .find(|event| event["type"] == "result")
+        .ok_or(Failure::NoAnswer)?;
+    let said = result["text"].as_str().unwrap_or("").trim().to_string();
+    if result["exit_code"].as_i64().unwrap_or(0) != 0 {
+        return Err(if said.is_empty() { Failure::NoAnswer } else { Failure::Said(said) });
+    }
+    if said.is_empty() { Err(Failure::NoAnswer) } else { Ok(said) }
+}
+
 /// Gemini CLI and Antigravity CLI: `{"response": …, "error": {…}}`, the error on stderr too.
 fn parse_response_object(_cli: Cli, stdout: &[u8], stderr: &[u8]) -> Result<String, Failure> {
     let out = last_json_object(stdout);
@@ -435,16 +607,15 @@ fn parse_codex_events(_cli: Cli, stdout: &[u8]) -> Result<String, Failure> {
 }
 
 /// The last JSON object in a tool's output (some print a line or two before it).
+/// Claude Code 2.1 prints an array of events instead: its `result` one is taken.
 fn last_json_object(bytes: &[u8]) -> Option<Value> {
     let text = String::from_utf8_lossy(bytes);
-    if let Ok(v @ Value::Object(_)) = serde_json::from_str::<Value>(text.trim()) {
-        return Some(v);
+    let whole = serde_json::from_str::<Value>(text.trim()).ok().and_then(claude_code::result_event);
+    if whole.is_some() {
+        return whole;
     }
-    let start = text.rfind("\n{")?;
-    match serde_json::from_str::<Value>(text[start + 1..].trim()) {
-        Ok(v @ Value::Object(_)) => Some(v),
-        _ => None,
-    }
+    let start = text.rfind("\n{").or_else(|| text.rfind("\n["))?;
+    serde_json::from_str::<Value>(text[start + 1..].trim()).ok().and_then(claude_code::result_event)
 }
 
 /// The last line a tool wrote on stderr, without terminal colours.
@@ -494,7 +665,8 @@ pub async fn send(
     };
     let turn = chat.begin(&format!("subscription:{provider}"));
     let reads_file = turn.first && matches!(context, Some(ChatContext::File { .. }));
-    let system = chat::system_prompt(!reads_file);
+    // Hermes runs with no tools, so it has no web search to claim.
+    let system = chat::system_prompt(!reads_file && cli != Cli::Hermes);
     let text = if cli == Cli::Claude {
         // Reading a dropped file, Claude Code reads it itself and gets no web at all.
         let inbox = crate::files::inbox_dir();
@@ -517,7 +689,9 @@ pub async fn send(
             let _ = std::fs::write(&path, NO_WEB_POLICY);
             path
         });
-        let request = Request { model: None, system: &system, prompt: &prompt, web: !reads_file, no_web_policy: policy.as_deref() };
+        // Only Hermes is told the model: the other tools keep the one chosen in their own app.
+        let model = (cli == Cli::Hermes).then_some(model);
+        let request = Request { model, system: &system, prompt: &prompt, web: !reads_file, no_web_policy: policy.as_deref() };
         ask(cli, &exe, &request).await?
     };
     // The record keeps the file's name, never its contents: later turns search the web.
@@ -628,6 +802,112 @@ mod tests {
         assert_eq!(after(&strings(&args(Cli::Cursor, &model, true)), "--model").as_deref(), Some("m1"));
         let empty = Request { model: Some(""), ..request(true) };
         assert!(!strings(&args(Cli::Cursor, &empty, true)).contains(&"--model".to_string()));
+    }
+
+    #[test]
+    fn hermes_only_answers_and_is_told_which_model() {
+        let model = Request { model: Some("anthropic:claude-opus-5-5"), ..request(true) };
+        let a = strings(&args(Cli::Hermes, &model, false));
+        assert_eq!(&a[..3], ["chat", "--query-file", "-"]);
+        assert_eq!(after(&a, "--format").as_deref(), Some("stream-json"));
+        assert_eq!(after(&a, "--source").as_deref(), Some("tool"));
+        // Without these two Hermes loads its tools and approves shell commands by itself.
+        assert!(a.contains(&"--safe-mode".to_string()), "{a:?}");
+        let tools = a.iter().position(|x| x == "-t").expect("-t is given");
+        assert_eq!(a[tools + 1], "", "{a:?}");
+        assert_eq!(after(&a, "--provider").as_deref(), Some("anthropic"));
+        assert_eq!(after(&a, "-m").as_deref(), Some("claude-opus-5-5"));
+        assert!(!a.contains(&"--model".to_string()));
+        // The prompt rides on stdin, never in the arguments.
+        assert!(!a.iter().any(|x| x.contains("Hello?")) && !a.contains(&"-p".to_string()));
+        assert!(prompt_on_stdin(Cli::Hermes, Path::new("/usr/bin/hermes")));
+
+        // A model whose own name holds a colon is cut at the first one only.
+        let colon = Request { model: Some("openrouter:meta/llama:free"), ..request(true) };
+        let a = strings(&args(Cli::Hermes, &colon, false));
+        assert_eq!(after(&a, "--provider").as_deref(), Some("openrouter"));
+        assert_eq!(after(&a, "-m").as_deref(), Some("meta/llama:free"));
+
+        // No usable model: Hermes keeps its own, and the safety flags stay.
+        for none in [None, Some(""), Some("claude-opus-5-5"), Some(":x"), Some("x:")] {
+            let a = strings(&args(Cli::Hermes, &Request { model: none, ..request(true) }, false));
+            assert!(!a.contains(&"--provider".to_string()) && !a.contains(&"-m".to_string()), "{none:?}");
+            assert!(a.contains(&"--safe-mode".to_string()) && a.contains(&"-t".to_string()), "{none:?}");
+        }
+    }
+
+    #[test]
+    fn hermes_answers_with_the_text_of_its_last_result_event() {
+        let ok = b"{\"type\":\"session\"}\n{\"type\":\"message\",\"text\":\"draft\"}\n{\"type\":\"result\",\"exit_code\":0,\"text\":\" pong \"}\n";
+        assert_eq!(parse(Cli::Hermes, ok, b"", true).unwrap(), "pong");
+        // Hermes prints a blank line and its session id after the result.
+        let after_it = b"{\"type\": \"result\", \"exit_code\": 0, \"text\": \"pong\", \"tokens\": {\"total\": 870}}\n\nsession_id: local-91ee\n";
+        assert_eq!(parse(Cli::Hermes, after_it, b"", true).unwrap(), "pong");
+        let failed = b"{\"type\":\"result\",\"exit_code\":1,\"text\":\"Model not available on your plan\"}\n";
+        assert_eq!(parse(Cli::Hermes, failed, b"", false).unwrap_err(), "Model not available on your plan");
+        let auth = b"{\"type\":\"result\",\"exit_code\":1,\"text\":\"401 Unauthorized\"}\n";
+        assert!(parse(Cli::Hermes, auth, b"", false).unwrap_err().ends_with("hermes setup"));
+        // Garbage, or a result with no text: no answer, with what Hermes said on stderr.
+        assert_eq!(parse(Cli::Hermes, b"not json at all", b"", true).unwrap_err(), "Hermes gave no answer.");
+        assert_eq!(parse(Cli::Hermes, b"", b"boom\n", false).unwrap_err(), "Hermes gave no answer. (boom)");
+        assert_eq!(parse(Cli::Hermes, br#"{"type":"result","exit_code":0,"text":""}"#, b"", true).unwrap_err(), "Hermes gave no answer.");
+        assert_eq!(parse(Cli::Hermes, br#"{"type":"message","text":"x"}"#, b"", true).unwrap_err(), "Hermes gave no answer.");
+    }
+
+    #[test]
+    fn hermes_is_a_subscription_only_provider() {
+        assert_eq!(clis_for("hermes"), [Cli::Hermes]);
+        assert!(PROVIDERS.contains(&"hermes") && subscription_only("hermes"));
+        assert_eq!((Cli::Hermes.name(), Cli::Hermes.binaries()), ("Hermes", &["hermes"][..]));
+    }
+
+    #[test]
+    fn hermes_offers_claude_then_the_opencode_go_models() {
+        let ids: Vec<String> = hermes_models().into_iter().map(|m| m.id).collect();
+        assert_eq!(&ids[..3], ["anthropic:claude-opus-5-5", "anthropic:claude-sonnet-5-5", "anthropic:claude-haiku-5-5"]);
+        assert!(ids.len() >= 5 && ids[3..].iter().all(|id| id.starts_with("opencode-go:")), "{ids:?}");
+        assert_eq!(models("hermes").len(), ids.len());
+        assert_eq!(OPENCODE_GO_FALLBACK[0], ("opencode-go:muse-spark-1.3-contributor", "Muse Spark 1.3 (OpenCode Go)"));
+        assert_eq!(OPENCODE_GO_FALLBACK[1], ("opencode-go:claude-haiku-5-5", "Claude Haiku 5.5 (OpenCode Go)"));
+    }
+
+    #[test]
+    fn only_the_go_models_of_opencode_are_kept_with_muse_spark_first() {
+        let out = "opencode/big-pickle\nopencode-go/kimi-k3\n  opencode-go/muse-spark-1.3-contributor  \nanthropic/claude-haiku-5-5\n\
+                   opencode-go/claude-haiku-5-5\nopencode-go/\nopencode-go/muse-spark-1.2-contributor\nnot a model\nopencode-go/glm-5.3\n";
+        let got: Vec<(String, String)> = opencode_go_from_lines(out).into_iter().map(|m| (m.id, m.label)).collect();
+        let want = [
+            ("opencode-go:muse-spark-1.3-contributor", "Muse Spark 1.3 (OpenCode Go)"),
+            ("opencode-go:muse-spark-1.2-contributor", "Muse Spark 1.2 (OpenCode Go)"),
+            ("opencode-go:kimi-k3", "Kimi K3 (OpenCode Go)"),
+            ("opencode-go:claude-haiku-5-5", "Claude Haiku 5.5 (OpenCode Go)"),
+            ("opencode-go:glm-5.3", "GLM 5.3 (OpenCode Go)"),
+        ];
+        assert_eq!(got, want.map(|(id, label)| (id.to_string(), label.to_string())));
+        assert!(opencode_go_from_lines("").is_empty());
+        assert!(opencode_go_from_lines("some error\nopencode/x\n").is_empty());
+    }
+
+    #[test]
+    fn a_tool_that_hangs_or_fails_gives_nothing() {
+        #[cfg(unix)]
+        {
+            assert_eq!(run_with_timeout(Path::new("/bin/echo"), &["hi"], Duration::from_secs(5)).as_deref(), Some("hi\n"));
+            assert_eq!(run_with_timeout(Path::new("/bin/sleep"), &["5"], Duration::from_millis(100)), None);
+            assert_eq!(run_with_timeout(Path::new("/bin/false"), &[], Duration::from_secs(5)), None);
+        }
+        assert_eq!(run_with_timeout(Path::new("/no/such/tool"), &[], Duration::from_secs(1)), None);
+    }
+
+    #[test]
+    fn claude_code_2_1_events_are_read_for_cursor_and_the_others_too() {
+        let events = br#"[{"type":"system"},{"type":"result","result":"Yo","is_error":false}]"#;
+        assert_eq!(parse(Cli::Claude, events, b"", true).unwrap(), "Yo");
+        assert_eq!(last_json_object(events).unwrap()["result"], "Yo");
+        assert_eq!(last_json_object(b"warming up\n[{\"type\":\"result\",\"result\":\"Yo\"}]").unwrap()["result"], "Yo");
+        assert_eq!(last_json_object(br#"{"result":"Yo"}"#).unwrap()["result"], "Yo");
+        assert!(last_json_object(br#"[{"type":"system"}]"#).is_none());
+        assert!(last_json_object(b"[1,2]").is_none());
     }
 
     #[test]

@@ -3,6 +3,7 @@
 // and kept until the next ask.
 
 import { Bridge, type SubscriptionStatus } from "./bridge";
+import { choosesModel } from "./providers";
 import type { Settings } from "./state";
 
 let rows: SubscriptionStatus[] = [];
@@ -26,9 +27,12 @@ export function subscribedProviders(): Set<string> {
   return new Set(rows.filter((r) => r.on).map((r) => r.provider));
 }
 
-/** The model chip: the tool's name when it answers (with Claude's model for Claude Code). */
+/** The model chip: the tool's name when it answers (with the model, for the tools that take one). */
 export function chipLabel(settings: Settings, model: string): string {
   const sub = subscription(settings.chatProvider);
   if (!sub?.on) return model;
-  return settings.chatProvider === "anthropic" && model ? `${model} · ${sub.tool}` : sub.tool;
+  // Hermes' ids open with the provider it goes through ("anthropic:…"): the chip is
+  // narrow, and the model's own name is the part that tells them apart.
+  const name = settings.chatProvider === "hermes" ? model.slice(model.indexOf(":") + 1) : model;
+  return choosesModel(settings.chatProvider) && name ? `${name} · ${sub.tool}` : sub.tool;
 }

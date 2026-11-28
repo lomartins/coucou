@@ -17,3 +17,9 @@ test("the chip names the tool that answers", () => {
   assert.equal(chipLabel({ ...DEFAULT_SETTINGS, chatProvider: "openai" }, "gpt-4o"), "gpt-4o");
   assert.deepEqual([...subscribedProviders()], ["anthropic", "google"]);
 });
+
+test("Hermes shows its model next to its name, as Claude Code does", () => {
+  setSubscriptions([row("hermes", "Hermes", true)]);
+  assert.equal(chipLabel({ ...DEFAULT_SETTINGS, chatProvider: "hermes" }, "anthropic:claude-opus-5-5"), "claude-opus-5-5 · Hermes");
+  assert.equal(chipLabel({ ...DEFAULT_SETTINGS, chatProvider: "hermes" }, ""), "Hermes");
+});

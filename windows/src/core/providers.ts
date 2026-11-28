@@ -8,7 +8,7 @@ import { N_ } from "../i18n/i18n";
 export type ProviderId =
   | "anthropic" | "openai" | "google" | "openrouter"
   | "ollama" | "lmstudio" | "custom"
-  | "cursor" | "copilot";
+  | "cursor" | "copilot" | "hermes";
 
 export interface ProviderDef {
   id: ProviderId;
@@ -35,10 +35,21 @@ export const PROVIDERS: readonly ProviderDef[] = [
   // Only through the user's own subscription (cli_relay.rs): no key, no address.
   { id: "cursor", name: "Cursor", accent: "#A1A1AA", key: null, urlField: null, defaultModel: "", prefer: null },
   { id: "copilot", name: "GitHub Copilot", accent: "#8B5CF6", key: null, urlField: null, defaultModel: "", prefer: null },
+  // The user's Hermes agent, through its terminal tool. Its model ids are `provider:model`.
+  { id: "hermes", name: "Hermes", accent: "#C084FC", key: null, urlField: null, defaultModel: "anthropic:claude-opus-5-5", prefer: null },
 ];
 
 /** Answered only through the user's subscription, switched on in Settings → Chat. */
-export const SUBSCRIPTION_ONLY: readonly ProviderId[] = ["cursor", "copilot"];
+export const SUBSCRIPTION_ONLY: readonly ProviderId[] = ["cursor", "copilot", "hermes"];
+
+/**
+ * Whether Coucou picks the model when the provider answers through its tool:
+ * Claude Code and Hermes take one from the picker, the other tools keep the
+ * model chosen in their own app (cli_relay.rs).
+ */
+export function choosesModel(provider: string): boolean {
+  return provider === "anthropic" || provider === "hermes";
+}
 
 /** Credential store entry of the custom server's optional key. */
 export const CUSTOM_SERVER_KEY = "openai-compatible-key";
@@ -62,7 +73,7 @@ export function withModel(settings: Settings, provider: ProviderId, model: strin
 
 /**
  * The chips of the picker: every cloud provider (one without a key says so
- * when picked), a model server once it is connected, and Cursor or Copilot
+ * when picked), a model server once it is connected, and Cursor, Copilot or Hermes
  * once their subscription is on (`subscribed`: the providers whose switch is
  * on, from Rust) — or while it is the active one, so the picker never hides
  * where the chat goes.

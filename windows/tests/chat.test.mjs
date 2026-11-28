@@ -166,3 +166,133 @@ test("a failed answer leaves the chat for the note without taking the focus", as
   assert.equal(State.view, "note");
   assert.deepEqual(focused, []);
 });
+
+// ── Hermes, and a picker with room for its list ───────────────────────────────
+
+const subRow = (provider, tool, on = true) => ({
+  provider, tool, on, installed: true, signIn: "x", installUrl: "https://x", subscriptionOnly: false,
+});
+
+/** Fires `type` on `el` with the properties a real event carries. */
+function fireWith(el, type, props = {}) {
+  const event = {
+    type, defaultPrevented: false, stopped: false, ...props,
+    preventDefault() { this.defaultPrevented = true; },
+    stopPropagation() { this.stopped = true; },
+  };
+  for (const fn of el.listeners.get(type) ?? []) fn(event);
+  return event;
+}
+
+const HERMES_MODELS = [
+  { id: "anthropic:claude-opus-5-5", label: "Claude Opus 5.5" },
+  { id: "anthropic:claude-haiku-5-5", label: "Claude Haiku 5.5" },
+  { id: "opencode-go:muse-spark-1.3-contributor", label: "Muse Spark 1.3 (OpenCode Go)" },
+];
+
+test("through Hermes the picker lists its models, marks the saved one and saves a pick", async () => {
+  State.settings = { ...State.settings, chatProvider: "hermes" };
+  answers.subscription_status = [subRow("hermes", "Hermes")];
+  answers.chat_models = HERMES_MODELS;
+  view.sync();
+  $(".model-btn").fire("click");
+  await flush();
+  assert.deepEqual(sent("chat_models"), [{ provider: "hermes" }]);
+  assert.deepEqual(models(), HERMES_MODELS.map((m) => m.label));
+  // Nothing saved yet: the first one is the default, and it is the one marked.
+  assert.deepEqual(view.el.find(".picker-model").map((m) => m.classList.contains("on")), [true, false, false]);
+  assert.ok(chips().includes("Hermes"));
+
+  view.el.find(".picker-model")[2].fire("click");
+  assert.equal(State.settings.chatModels.hermes, "opencode-go:muse-spark-1.3-contributor");
+  assert.equal(sent("save_settings").at(-1).settings.chatModels.hermes, "opencode-go:muse-spark-1.3-contributor");
+  assert.equal(State.settings.model, "claude-opus-5", "Claude's own setting is left alone");
+  assert.equal($(".model-name").textContent, "muse-spark-1.3-contributor · Hermes");
+});
+
+test("a saved Hermes model that is no longer offered gives way to the default one", async () => {
+  State.settings = { ...State.settings, chatProvider: "hermes", chatModels: { hermes: "gone:model" } };
+  answers.subscription_status = [subRow("hermes", "Hermes")];
+  answers.chat_models = HERMES_MODELS;
+  view.sync();
+  $(".model-btn").fire("click");
+  await flush();
+  assert.equal(State.settings.chatModels.hermes, "anthropic:claude-opus-5-5");
+});
+
+test("a tool that keeps its own model still hides the choice", async () => {
+  State.settings = { ...State.settings, chatProvider: "google" };
+  answers.subscription_status = [subRow("google", "Antigravity CLI")];
+  answers.chat_models = [{ id: "", label: "The model chosen in Antigravity CLI" }];
+  view.sync();
+  $(".model-btn").fire("click");
+  await flush();
+  assert.equal(State.settings.chatModels.google, undefined);
+  // The one row, "the model chosen in the tool", is the marked one.
+  assert.deepEqual(view.el.find(".picker-model").map((m) => m.classList.contains("on")), [true]);
+});
+
+test("the open picker has its own close button and Escape, and gives the focus back", async () => {
+  answers.secret_present = true;
+  answers.chat_models = [{ id: "claude-opus-5", label: "Claude Opus 5" }];
+  const input = $(".chat-input");
+  const focused = [];
+  input.focus = () => focused.push("input");
+  $(".model-btn").fire("click");
+  await flush();
+  assert.ok($(".chat-body").classList.contains("picking"));
+
+  // Escape inside the picker closes it, and is not heard by the island (which would fold away).
+  const escape = fireWith($(".picker"), "keydown", { key: "Escape" });
+  assert.ok(escape.stopped && escape.defaultPrevented);
+  assert.ok(!$(".chat-body").classList.contains("picking"));
+  assert.deepEqual(focused, ["input"]);
+
+  // Another key does nothing; the close button does the same as Escape.
+  $(".model-btn").fire("click");
+  await flush();
+  const other = fireWith($(".picker"), "keydown", { key: "a" });
+  assert.ok(!other.stopped);
+  assert.ok($(".chat-body").classList.contains("picking"));
+  $(".picker-close").fire("click");
+  assert.ok(!$(".chat-body").classList.contains("picking"));
+});
+
+test("the provider chips are one scrolling row beside the close button", async () => {
+  answers.secret_present = true;
+  answers.chat_models = [];
+  $(".model-btn").fire("click");
+  await flush();
+  const head = $(".picker-head");
+  assert.deepEqual(head.children.map((c) => c.className), ["picker-chips", "picker-close"]);
+  assert.ok(head.children[0].find(".picker-chip").length >= 4);
+});
+
+test("the wheel scrolls the model list, and the chips sideways", async () => {
+  answers.secret_present = true;
+  answers.chat_models = Array.from({ length: 12 }, (_, i) => ({ id: `m${i}`, label: `Model ${i}` }));
+  $(".model-btn").fire("click");
+  await flush();
+  const list = $(".picker-list");
+  // Room to scroll: the wheel moves the list and the page is not scrolled with it.
+  Object.assign(list, { scrollHeight: 400, clientHeight: 150, scrollTop: 0 });
+  const turn = fireWith(list, "wheel", { deltaY: 40, deltaX: 0, deltaMode: 0 });
+  assert.equal(list.scrollTop, 40);
+  assert.ok(turn.defaultPrevented);
+  fireWith(list, "wheel", { deltaY: 3, deltaX: 0, deltaMode: 1 }); // three lines
+  assert.equal(list.scrollTop, 40 + 48);
+  fireWith(list, "wheel", { deltaY: -500, deltaX: 0, deltaMode: 0 });
+  assert.ok(list.scrollTop <= 0 || list.scrollTop === 40 + 48 - 500);
+  // Nothing to scroll, or a zoom gesture: the wheel is left alone.
+  Object.assign(list, { scrollHeight: 100, clientHeight: 150, scrollTop: 0 });
+  assert.ok(!fireWith(list, "wheel", { deltaY: 40, deltaX: 0, deltaMode: 0 }).defaultPrevented);
+  Object.assign(list, { scrollHeight: 400 });
+  assert.ok(!fireWith(list, "wheel", { deltaY: 40, deltaX: 0, deltaMode: 0, ctrlKey: true }).defaultPrevented);
+
+  const row = $(".picker-chips");
+  Object.assign(row, { scrollWidth: 900, clientWidth: 300, scrollLeft: 0 });
+  assert.ok(fireWith(row, "wheel", { deltaY: 30, deltaX: 0, deltaMode: 0 }).defaultPrevented);
+  assert.equal(row.scrollLeft, 30);
+  fireWith(row, "wheel", { deltaY: 0, deltaX: 20, deltaMode: 0 });
+  assert.equal(row.scrollLeft, 50);
+});
