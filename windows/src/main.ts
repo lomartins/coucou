@@ -60,6 +60,8 @@ async function main() {
   State.loadIntegrationTasks();
   if (boot && !boot.cursorPoll) island.followPageCursor();
   if (boot?.diag) island.diag = true;
+  // `COUCOU_DIAG_FOLD=<seconds>`: the compact island folds that soon, to watch it fold again and again.
+  if (boot?.diagFold) island.fsm.petitToHiddenDelay = boot.diagFold;
   await island.desktop.init();
 
   await onEvent<{ x: number; y: number }>("cursor", ({ x, y }) => island.onCursor(x, y));

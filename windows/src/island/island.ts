@@ -43,6 +43,8 @@ const UPDATE_BLUE_RGB = hexToRGB(UPDATE_BLUE);
 const CLAUDE_DESKTOP_ID = "agent_claude-desktop";
 /** Extra canvas on each side of Mochi, for the witch hat's brim and the Santa hat's tip. */
 const BOT_SIDE = 24;
+/** The smallest Mochi the island's canvas is made for (px): bigger than any he is in the island, so it is made once. */
+const BOT_CANVAS_MIN = 128;
 /** Same margin as the Rust hit test (src-tauri/src/island.rs). */
 const HIT_MARGIN = 14;
 /** After the pointer last moved, how long the closed island keeps drawing: Mochi's head settling on it. */
@@ -1473,8 +1475,68 @@ export class Island {
     } else {
       this.running = false;
       Sound.idle();
+      if (this.diag) window.setTimeout(() => this.diagPainted(), 250);
     }
   };
+
+  /**
+   * `COUCOU_DIAG=1`: what the page has on screen once the loop has gone to
+   * sleep — every canvas, and every element that paints something, with its
+   * box in the window. A ghost left on the island is one of these, or it is
+   * not the page's at all (the webview's own compositing).
+   */
+  private diagPainted() {
+    if (this.running) return;
+    const seen: string[] = [];
+    for (const el of Array.from(this.root.querySelectorAll<HTMLElement>("*"))) {
+      const cs = getComputedStyle(el);
+      if (cs.display === "none" || cs.visibility === "hidden") continue;
+      const r = el.getBoundingClientRect();
+      if (r.width < 1 || r.height < 1) continue;
+      if (r.right <= 0 || r.bottom <= 0 || r.left >= window.innerWidth || r.top >= window.innerHeight) continue;
+      // Opacity multiplies down the tree: a faded parent hides its children.
+      let opacity = 1;
+      for (let n: HTMLElement | null = el; n; n = n.parentElement) opacity *= Number(getComputedStyle(n).opacity);
+      if (opacity < 0.02) continue;
+      const paints = el.tagName === "CANVAS" || el.tagName === "IMG" || el.tagName === "svg" ||
+        (cs.backgroundColor !== "rgba(0, 0, 0, 0)" && cs.backgroundColor !== "transparent") ||
+        cs.backgroundImage !== "none";
+      if (!paints) continue;
+      const name = el.id ? `#${el.id}` : `${el.tagName.toLowerCase()}.${String(el.className).split(" ")[0]}`;
+      seen.push(`${name}@${Math.round(r.left)},${Math.round(r.top)} ${Math.round(r.width)}x${Math.round(r.height)} o=${opacity.toFixed(2)}`);
+    }
+    // What the canvas holds, against what the screen shows: the box of its
+    // opaque pixels, in CSS pixels of the window.
+    let ink = "empty";
+    const ctx = this.botCanvas.getContext("2d");
+    if (ctx && this.botCanvas.width > 0 && this.botCanvas.height > 0) {
+      const { width: cw, height: ch } = this.botCanvas;
+      const data = ctx.getImageData(0, 0, cw, ch).data;
+      let x0 = cw, y0 = ch, x1 = -1, y1 = -1, n = 0;
+      for (let y = 0; y < ch; y++) {
+        for (let x = 0; x < cw; x++) {
+          if (data[(y * cw + x) * 4 + 3] > 40) {
+            n++;
+            if (x < x0) x0 = x;
+            if (x > x1) x1 = x;
+            if (y < y0) y0 = y;
+            if (y > y1) y1 = y;
+          }
+        }
+      }
+      const box = this.botCanvas.getBoundingClientRect();
+      const k = box.width / cw;
+      if (n > 0) {
+        ink = `${n}px box=${Math.round(box.left + x0 * k)},${Math.round(box.top + y0 * k)}..` +
+          `${Math.round(box.left + x1 * k)},${Math.round(box.top + y1 * k)} bitmap=${cw}x${ch}`;
+      }
+    }
+    void Bridge.log(
+      `diag painted state=${this.engine.state} ink=${ink} ` +
+      `mode=${State.mode}/${State.view} win=${window.innerWidth}x${window.innerHeight} ` +
+      `bot=${this.botSize.value.toFixed(1)}@${this.botCx.value.toFixed(1)},${this.botCy.value.toFixed(1)} :: ${seen.join(" | ")}`,
+    );
+  }
 
   private updateBotTargets() {
     let p = botPosition(State.mode, State.view, this.height.value, State.uploadProgress);
@@ -1516,13 +1578,23 @@ export class Island {
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     // Drawn at the current ratio, so a bitmap sized for another monitor's
     // would show Mochi too big and cut, or too small.
-    if (this.canvasPx !== w || this.canvasDpr !== dpr) {
-      this.canvasPx = w;
+    //
+    // The bitmap is made for the biggest Mochi seen so far and kept: he is
+    // drawn in its top-left corner at his size of the moment, the rest left
+    // clear. It used to be made again at every size he passed through while
+    // growing or shrinking, some sixty times in one fold — and WebKitGTK
+    // (2.54, on a layer surface) then went on showing a bitmap of an earlier
+    // size, stretched over the canvas, under the one being drawn: a second,
+    // bigger, frozen Mochi in the closed island after a session finished.
+    if (w > this.canvasPx || this.canvasDpr !== dpr) {
+      this.canvasPx = Math.max(BOT_CANVAS_MIN, Math.ceil(w / 32) * 32);
       this.canvasDpr = dpr;
-      this.botCanvas.width = Math.round(wCss * dpr);
-      this.botCanvas.height = Math.round(hCss * dpr);
-      this.botCanvas.style.width = `${wCss}px`;
-      this.botCanvas.style.height = `${hCss}px`;
+      const boxW = this.canvasPx + BOT_SIDE * 2;
+      const boxH = this.canvasPx + BOT_OVERHANG;
+      this.botCanvas.width = Math.round(boxW * dpr);
+      this.botCanvas.height = Math.round(boxH * dpr);
+      this.botCanvas.style.width = `${boxW}px`;
+      this.botCanvas.style.height = `${boxH}px`;
     }
     this.botCanvas.style.left = `${this.botCx.value - wCss / 2}px`;
     this.botCanvas.style.top = `${this.botCy.value - BOT_OVERHANG / 2 - hCss / 2}px`;

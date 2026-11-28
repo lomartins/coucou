@@ -85,6 +85,9 @@ pub struct BootInfo {
     /// `COUCOU_DIAG=1`: the island writes its frame rate and where Mochi
     /// looks to the log, to check a desktop where it stutters or stares.
     diag: bool,
+    /// `COUCOU_DIAG_FOLD=<seconds>`: how soon the compact island folds, to
+    /// watch a fold without waiting a minute for each.
+    diag_fold: Option<f64>,
 }
 
 #[tauri::command]
@@ -103,6 +106,7 @@ fn boot(app: AppHandle, shared: State<Shared>) -> BootInfo {
         cursor_poll: platform::CURSOR_POLL,
         global_look: platform::global_look(),
         diag: std::env::var("COUCOU_DIAG").is_ok_and(|v| v == "1"),
+        diag_fold: std::env::var("COUCOU_DIAG_FOLD").ok().and_then(|v| v.parse::<f64>().ok()).filter(|s| *s > 0.0 && *s < 3600.0),
     }
 }
 

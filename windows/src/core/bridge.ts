@@ -36,6 +36,8 @@ export interface BootInfo {
   globalLook?: boolean;
   /** `COUCOU_DIAG=1`: see Island.diag. */
   diag?: boolean;
+  /** `COUCOU_DIAG_FOLD=<seconds>`: see main.ts. */
+  diagFold?: number;
 }
 
 /** The phone link (src-tauri/src/phone_link): how it is, never its secrets. */
@@ -272,10 +274,11 @@ export const Bridge = {
   openClaudeDesktop: () => call<boolean>("open_claude_desktop"),
 
   /**
-   * A new Claude Code session: the user's terminal in `folder`, running
-   * Claude Code with the prompt (src-tauri/src/launch.rs). False when it couldn't.
+   * A new Claude Code (or Hermes) session: the user's terminal in `folder`, running
+   * the agent with the prompt (src-tauri/src/launch.rs). False when it couldn't.
    */
-  launchSession: (folder: string, prompt: string) => call<boolean>("launch_session", { folder, prompt }),
+  launchSession: (folder: string, prompt: string, agent: "claude" | "hermes" = "claude") =>
+    call<boolean>("launch_session", agent === "claude" ? { folder, prompt } : { folder, prompt, agent }),
 
   /** The system's folder picker, `start` open in it; null when cancelled. */
   pickFolder: (start: string | null) => call<string | null>("pick_folder", { start }),
