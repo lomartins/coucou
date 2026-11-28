@@ -10,7 +10,7 @@
 import { h, svg, clear } from "./dom";
 import { ICONS } from "./icons";
 import { Bridge } from "../core/bridge";
-import { Launch, launchAgent, launchTexts, projectName } from "../core/launch";
+import { HOME_FOLDER, Launch, launchAgent, launchTexts, projectName } from "../core/launch";
 import { Sound } from "../core/sound";
 import { State } from "../core/state";
 import { washRGBA } from "../core/layout";
@@ -63,7 +63,8 @@ export function buildLaunch(actions: ViewActions): ViewHost {
 
   function drawMenu() {
     clear(menu);
-    for (const path of Launch.projects) {
+    // Home first (shown as "~", the same in every language), then the projects.
+    for (const path of [HOME_FOLDER, ...Launch.projects]) {
       const on = path === Launch.folder;
       const row = h(
         "button",
@@ -78,7 +79,7 @@ export function buildLaunch(actions: ViewActions): ViewHost {
       });
       menu.append(row);
     }
-    if (Launch.projects.length > 0) menu.append(h("div", { class: "picker-rule" }));
+    menu.append(h("div", { class: "picker-rule" }));
     const other = h("button", { class: "picker-model" }, h("span", { class: "picker-model-name", text: t("Choose a folder…") }));
     other.addEventListener("click", () => void chooseFolder());
     menu.append(other);

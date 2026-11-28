@@ -114,6 +114,16 @@ pub fn clean_prompt(prompt: &str) -> String {
 }
 
 /// A folder a session may start in: an existing folder given by its full path.
+/// The launcher's name for the home folder ("~", its folder until one is chosen),
+/// as the path it is; any other folder as given.
+fn real_folder(folder: &str) -> String {
+    if folder == "~" {
+        platform::home_dir().to_string_lossy().into_owned()
+    } else {
+        folder.to_string()
+    }
+}
+
 pub fn valid_folder(folder: &str) -> bool {
     let p = Path::new(folder);
     !folder.is_empty() && p.is_absolute() && p.is_dir()
@@ -396,6 +406,7 @@ pub fn launch_from_phone(folder: &str, prompt: &str) -> bool {
 }
 
 fn launch_in(folder: &str, prompt: &str, origin: Origin, tool: Tool) -> bool {
+    let folder = &real_folder(folder);
     if !valid_folder(folder) {
         return false;
     }
@@ -416,7 +427,7 @@ fn launch_in(folder: &str, prompt: &str, origin: Origin, tool: Tool) -> bool {
 #[tauri::command]
 pub async fn pick_folder(app: tauri::AppHandle, start: Option<String>) -> Option<String> {
     let title = crate::i18n::t("Choose a folder…");
-    let start = start.filter(|s| valid_folder(s));
+    let start = start.map(|s| real_folder(&s)).filter(|s| valid_folder(s));
     tauri::async_runtime::spawn_blocking(move || platform::pick_folder(&app, start.as_deref(), &title))
         .await
         .ok()
@@ -694,5 +705,15 @@ mod tests {
         assert_eq!(powershell_script(None, Origin::Island, Tool::Hermes), "& (Get-Command hermes -CommandType Application -TotalCount 1)");
         let wt = windows_spawn(Some("wt.exe"), "pwsh.exe", r"C:\code", Some(r"C:\Temp\p.txt"), Origin::Island, Tool::Hermes);
         assert_eq!(wt.args[6].replace(r"\;", ";"), script);
+    }
+    #[test]
+    fn home_is_the_folder_the_launcher_calls_tilde() {
+        let home = real_folder("~");
+        assert_eq!(home, platform::home_dir().to_string_lossy());
+        assert!(valid_folder(&home), "{home}");
+        // Only the bare "~": anything else is taken as given.
+        assert_eq!(real_folder("/srv/site"), "/srv/site");
+        assert_eq!(real_folder("~/code"), "~/code");
+        assert!(!valid_folder("~"));
     }
 }

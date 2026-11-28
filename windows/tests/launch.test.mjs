@@ -18,7 +18,7 @@ globalThis.localStorage = {
 };
 
 const {
-  DROP_LIST, DROP_TEXT_RIGHT_WITH_LIST, Launch, Launcher, MAX_PROJECTS, dropTargetAt, dropTargets, dropTargetsLayout,
+  DROP_LIST, DROP_TEXT_RIGHT_WITH_LIST, HOME_FOLDER, Launch, Launcher, MAX_PROJECTS, dropTargetAt, dropTargets, dropTargetsLayout,
   isRootOrHome, launchAgent, launchTexts, normalizeFolder, projectName, rememberProject,
 } = await import("../src/core/launch.ts");
 const { buildLaunch } = await import("../src/views/launch.ts");
@@ -92,11 +92,10 @@ test("a project is shown by its last folder name", () => {
 test("the launcher keeps its projects and the chosen folder in the webview's storage", () => {
   const a = new Launcher(false);
   assert.deepEqual(a.projects, []);
-  assert.equal(a.folder, null);
+  assert.equal(a.folder, "~", "home until a folder is chosen");
   a.remember("/srv/one");
-  assert.equal(a.folder, "/srv/one", "the first project becomes the folder");
   a.remember("/srv/two");
-  assert.equal(a.folder, "/srv/one", "a later session doesn't move it");
+  assert.equal(a.folder, "~", "a session's folder joins the list without moving it");
   a.choose("/opt/picked/");
   assert.equal(a.folder, "/opt/picked");
   assert.deepEqual(a.projects, ["/opt/picked", "/srv/two", "/srv/one"], "a picked folder joins the list");
@@ -109,7 +108,14 @@ test("the launcher keeps its projects and the chosen folder in the webview's sto
   storage.delete("coucou.launch.folder");
   const c = new Launcher(false);
   assert.deepEqual(c.projects, []);
-  assert.equal(c.folder, null);
+  assert.equal(c.folder, "~");
+
+  // Home can be chosen again after a project, and is never one of the list.
+  b.choose(HOME_FOLDER);
+  assert.equal(b.folder, "~");
+  assert.ok(!b.projects.includes("~"));
+  assert.equal(new Launcher(false).folder, "~");
+  assert.equal(projectName(HOME_FOLDER), "~");
 });
 
 test("storage that refuses leaves an empty launcher, not an error", () => {
@@ -194,16 +200,30 @@ test("without a project, sending asks for a folder first", async () => {
   assert.equal($(".launch-project-name").textContent, "new-app");
 });
 
-test("the project menu lists the projects, then Choose a folder…", async () => {
+test("the project menu lists home, the projects, then Choose a folder…", async () => {
   Launch.projects = ["/srv/site", "/srv/api"];
-  Launch.folder = "/srv/site";
+  Launch.folder = "~";
   const { view, $ } = card();
+  // Home is where a session starts until a folder is chosen: the card can send at once.
+  assert.equal($(".launch-project-name").textContent, "~");
+  assert.ok(!$(".launch-send").disabled);
   $(".launch-project").fire("click");
   assert.ok($(".launch-body").classList.contains("choosing"));
-  const rows = view.el.find(".picker-model");
-  assert.deepEqual(rows.map((r) => r.textContent), ["site", "api", "Choose a folder…"]);
+  let rows = view.el.find(".picker-model");
+  assert.deepEqual(rows.map((r) => r.textContent), ["~", "site", "api", "Choose a folder…"]);
   assert.ok(rows[0].classList.contains("on"));
   rows[1].fire("click");
+  assert.equal(Launch.folder, "/srv/site");
+  // And back home, which never joins the projects.
+  $(".launch-project").fire("click");
+  rows = view.el.find(".picker-model");
+  assert.ok(rows[1].classList.contains("on"));
+  rows[0].fire("click");
+  assert.equal(Launch.folder, "~");
+  assert.deepEqual(Launch.projects, ["/srv/site", "/srv/api"]);
+  $(".launch-project").fire("click");
+  rows = view.el.find(".picker-model");
+  rows[2].fire("click");
   assert.equal(Launch.folder, "/srv/api");
   assert.ok(!$(".launch-body").classList.contains("choosing"));
   assert.equal($(".launch-project-name").textContent, "api");

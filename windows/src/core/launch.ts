@@ -13,6 +13,9 @@ import { t } from "../i18n/i18n";
 
 export const MAX_PROJECTS = 10;
 
+/** The home folder, as the launcher names it: Rust knows where it is (launch.rs). */
+export const HOME_FOLDER = "~";
+
 const PROJECTS_KEY = "coucou.launch.projects";
 const FOLDER_KEY = "coucou.launch.folder";
 
@@ -88,7 +91,9 @@ export class Launcher {
   constructor(windows: boolean) {
     this.windows = windows;
     this.projects = readProjects();
-    this.folder = read(FOLDER_KEY) || this.projects[0] || null;
+    // Home until a folder is chosen: a session can always start, with no project
+    // picked yet, and an agent that works across the whole machine starts there anyway.
+    this.folder = read(FOLDER_KEY) || HOME_FOLDER;
   }
 
   /** Each Claude Code session teaches it a project. */
@@ -98,12 +103,12 @@ export class Launcher {
       this.projects = list;
       write(PROJECTS_KEY, JSON.stringify(list));
     }
-    if (this.folder == null) this.folder = list[0] ?? null;
   }
 
   /** The folder the next session starts in; a folder picked elsewhere joins the list. */
   choose(folder: string) {
-    this.remember(folder);
+    // Home is never a project of the list: it has its own row in the menu.
+    if (folder !== HOME_FOLDER) this.remember(folder);
     this.folder = normalizeFolder(folder);
     write(FOLDER_KEY, this.folder);
   }
