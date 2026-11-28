@@ -392,11 +392,29 @@ fn launch_here(folder: &str, prompt: &str, origin: Origin, tool: Tool) -> Result
 }
 
 /// Opens the user's terminal in `folder` with Claude Code (or Hermes, when the webview says
-/// `agent: "hermes"`: it is the main pill) and the prompt.
-/// False when the folder isn't one or no terminal could be started.
+/// `agent: "hermes"`: it is the main pill) and the prompt. With `agent: "hermes-desktop"` it
+/// opens the Hermes app instead, and the folder is not used.
+/// False when the folder isn't one or no terminal could be started, or the app could not be opened.
 #[tauri::command]
 pub fn launch_session(folder: String, prompt: String, agent: Option<String>) -> bool {
+    if agent.as_deref() == Some(HERMES_DESKTOP) {
+        return hermes_in_app(&prompt);
+    }
     launch_in(&folder, &prompt, Origin::Island, Tool::from_id(agent.as_deref()))
+}
+
+/// What the webview sends as `agent` when a Hermes session should start in the Hermes app.
+const HERMES_DESKTOP: &str = "hermes-desktop";
+
+/// A new Hermes session in the desktop app: no terminal, no folder. The app has no way
+/// to receive a prompt or a folder from outside (its deep links only navigate), so the
+/// words go on the clipboard for the user to paste there, and the app comes forward.
+fn hermes_in_app(prompt: &str) -> bool {
+    let words = prompt.trim();
+    if !words.is_empty() && !flow::paste::copy(words) {
+        crate::log::line("launch: the words could not be copied for the Hermes app");
+    }
+    platform::open_hermes_desktop(None)
 }
 
 /// The same launch, asked for by a paired phone (phone_link): Claude Code
@@ -566,7 +584,13 @@ mod tests {
         let source = include_str!("launch.rs").replace("\r\n", "\n");
         let body = |head: &str| source.split(head).nth(1).unwrap().split("\n}\n").next().unwrap().trim().to_string();
         assert_eq!(body("pub fn launch_from_phone(folder: &str, prompt: &str) -> bool {"), "launch_in(folder, prompt, Origin::Phone, Tool::Claude)");
-        assert_eq!(body("pub fn launch_session(folder: String, prompt: String, agent: Option<String>) -> bool {"), "launch_in(&folder, &prompt, Origin::Island, Tool::from_id(agent.as_deref()))");
+        assert_eq!(
+            body("pub fn launch_session(folder: String, prompt: String, agent: Option<String>) -> bool {"),
+            "if agent.as_deref() == Some(HERMES_DESKTOP) {\n        return hermes_in_app(&prompt);\n    }\n    launch_in(&folder, &prompt, Origin::Island, Tool::from_id(agent.as_deref()))"
+        );
+        // The Hermes app's path opens no terminal at all: it never reaches `launch_in`, or any Origin.
+        let app = body("fn hermes_in_app(prompt: &str) -> bool {");
+        assert!(!app.contains("Origin") && !app.contains("launch_in"), "{app}");
     }
 
     #[test]

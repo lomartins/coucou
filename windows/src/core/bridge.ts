@@ -6,6 +6,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { emitTo, listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import type { Settings } from "./state";
+import type { LaunchAgent } from "./launch";
 import type { RecapHistory, RecapPrefs } from "../recap/summary";
 import type { SpotifyState } from "./spotify";
 import type { UpdateStatus } from "./update";
@@ -274,10 +275,16 @@ export const Bridge = {
   openClaudeDesktop: () => call<boolean>("open_claude_desktop"),
 
   /**
+   * The Hermes desktop app, already open on `sessionId` when it runs (src-tauri/src/platform).
+   * False when it could not be brought forward or started.
+   */
+  openHermesDesktop: (sessionId: string | null) => call<boolean>("open_hermes_desktop", { sessionId }),
+
+  /**
    * A new Claude Code (or Hermes) session: the user's terminal in `folder`, running
    * the agent with the prompt (src-tauri/src/launch.rs). False when it couldn't.
    */
-  launchSession: (folder: string, prompt: string, agent: "claude" | "hermes" = "claude") =>
+  launchSession: (folder: string, prompt: string, agent: LaunchAgent = "claude") =>
     call<boolean>("launch_session", agent === "claude" ? { folder, prompt } : { folder, prompt, agent }),
 
   /** The system's folder picker, `start` open in it; null when cancelled. */

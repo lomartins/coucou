@@ -117,6 +117,11 @@ pub struct Settings {
     /// the screen wakes it). Kept as it comes, like `mochi_outfit`: the island
     /// reads what it doesn't know as "mochi".
     pub closed_island: String,
+    /// Where Hermes sessions open from the island: \"cli\" (the user's terminal, the
+    /// default) or \"desktop\" (the Hermes desktop app). Anything else reads as \"cli\",
+    /// whether it is a typo in the file or a value from a later version.
+    #[serde(deserialize_with = "hermes_app_from")]
+    pub hermes_app: String,
     /// Settings → Agents → Antigravity → Approve commands from the notch: a shell command
     /// none of Antigravity's rules covers waits for Allow / Deny on the island
     /// (agy_approvals.rs). Off by default; owned by the Rust side like `phone_link`, so
@@ -194,9 +199,23 @@ impl Default for Settings {
             phone_relay_url: String::new(),
             show_clock: false,
             closed_island: "mochi".into(),
+            hermes_app: "cli".into(),
             agy_approvals_enabled: false,
         }
     }
+}
+
+/// The two places a Hermes session can open: \"cli\" or \"desktop\". What is not
+/// \"desktop\" is \"cli\", so a stray value never sends the user to an app.
+pub fn normal_hermes_app(value: &str) -> String {
+    if value == "desktop" { "desktop" } else { "cli" }.to_string()
+}
+
+/// Reads `hermesApp` as it comes (a string of any kind, or not a string at all)
+/// and keeps only what `normal_hermes_app` allows.
+fn hermes_app_from<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    let value = Value::deserialize(deserializer)?;
+    Ok(normal_hermes_app(value.as_str().unwrap_or_default()))
 }
 
 pub use crate::platform::{config_dir, local_dir};
@@ -498,6 +517,7 @@ mod tests {
   "phoneRelayUrl": "wss://relay.example.workers.dev",
   "showClock": true,
   "closedIsland": "music",
+  "hermesApp": "desktop",
   "agyApprovalsEnabled": true
 }"##;
 
@@ -683,6 +703,22 @@ mod tests {
         assert!(!parse(&custom_with("phoneLaunch", None)).unwrap().phone_launch);
         assert!(parse(&custom_with("phoneLaunch", Some(serde_json::json!(true)))).unwrap().phone_launch);
         assert!(!parse(&custom_with("phoneLaunch", Some(serde_json::json!("yes")))).unwrap().phone_launch, "a wrong type does not switch it on");
+    }
+
+    #[test]
+    fn hermes_sessions_open_in_the_terminal_unless_the_file_says_desktop() {
+        assert_eq!(Settings::default().hermes_app, "cli");
+        assert_eq!(parse(&custom_with("hermesApp", None)).unwrap().hermes_app, "cli");
+        assert_eq!(parse(&custom_with("hermesApp", Some(serde_json::json!("desktop")))).unwrap().hermes_app, "desktop");
+        assert_eq!(parse(&custom_with("hermesApp", Some(serde_json::json!("cli")))).unwrap().hermes_app, "cli");
+        // Anything else reads as the terminal, and costs nothing else.
+        for odd in [json!("Desktop"), json!(""), json!("tui"), json!(true), json!(3), json!(null), json!(["desktop"])] {
+            let loaded = parse(&custom_with("hermesApp", Some(odd.clone()))).unwrap();
+            assert_eq!(loaded.hermes_app, "cli", "{odd}");
+            assert_eq!(loaded.mochi_outfit, "witchHat");
+        }
+        assert_eq!(normal_hermes_app("desktop"), "desktop");
+        assert_eq!(normal_hermes_app("anything"), "cli");
     }
 
     #[test]
@@ -1031,6 +1067,7 @@ mod tests {
                 "phoneRelayUrl",
                 "showClock",
                 "closedIsland",
+                "hermesApp",
                 "agyApprovalsEnabled",
             ]
         );

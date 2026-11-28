@@ -705,6 +705,11 @@ pub fn open_claude_desktop() -> bool {
     )
 }
 
+/// The Hermes desktop app is not built for Windows here yet.
+pub fn open_hermes_desktop(_session: Option<&str>) -> bool {
+    false
+}
+
 fn open_claude_with(
     focus: impl FnOnce() -> bool,
     squirrel: impl FnOnce() -> bool,

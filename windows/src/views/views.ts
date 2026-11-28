@@ -5,6 +5,7 @@
 import { h, svg, clear, dot } from "./dom";
 import { ICONS } from "./icons";
 import { Ticker } from "./ticker";
+import { CLAUDE_DESKTOP_ID, HERMES_ID, hermesInApp } from "../core/hermes";
 import { State, type AgentTask } from "../core/state";
 import { washRGBA, type IslandViewName, type Wash } from "../core/layout";
 import { createMiniBot, pruneMiniBots } from "../mochi/minibots";
@@ -127,7 +128,7 @@ export function buildHeader(actions: ViewActions): ViewHost {
   // A new Claude Code session, in a project, from here (Mac: the terminal tab).
   const tabLaunch = h(
     "button",
-    { class: "tab", title: launchTexts(launchAgent(State.mainPillId)).title, onclick: () => go("launch") },
+    { class: "tab", title: launchTexts(launchAgent(State.mainPillId, State.settings)).title, onclick: () => go("launch") },
     svg(ICONS.terminal, 17, { stroke: 1.7 }),
   );
 
@@ -163,7 +164,7 @@ export function buildHeader(actions: ViewActions): ViewHost {
       tabChat.classList.toggle("on", v === "prompt");
       tabDrop.classList.toggle("on", v === "upload");
       tabLaunch.classList.toggle("on", v === "launch");
-      tabLaunch.title = launchTexts(launchAgent(State.mainPillId)).title;
+      tabLaunch.title = launchTexts(launchAgent(State.mainPillId, State.settings)).title;
       gearBtn.classList.toggle("on", v === "settings");
       clear(gearBtn);
       gearBtn.append(v === "settings" ? svg(ICONS.gearFill, 18) : svg(ICONS.gearLine, 18, { stroke: 1.6 }));
@@ -750,8 +751,9 @@ function buildFinished(actions: ViewActions): ViewHost {
       // The final message, else the last step that is not a diff (FinishedView).
       const task = State.focusTask;
       title.textContent = task?.finalLine || (task && lastTextStep(task.steps)) || t("Session finished");
-      // Sessions from the Claude desktop app live there, not in a terminal.
-      const label = task?.id === "agent_claude-desktop" ? t("Open Claude") : t("Open terminal");
+      // Sessions from the Claude desktop app live there, and Hermes ones may live in its app: not in a terminal.
+      const inHermesApp = task?.id === HERMES_ID && hermesInApp(task.sessionId, State.settings);
+      const label = inHermesApp ? t("Open Hermes") : task?.id === CLAUDE_DESKTOP_ID ? t("Open Claude") : t("Open terminal");
       const span = open.firstElementChild as HTMLElement;
       if (span.textContent !== label) span.textContent = label;
     },

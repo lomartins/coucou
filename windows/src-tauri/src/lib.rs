@@ -379,6 +379,15 @@ fn open_claude_desktop() -> bool {
     platform::open_claude_desktop()
 }
 
+/// The Hermes desktop app, with `session_id` shown when it is already open. The
+/// compositor's socket and /proc take a moment, so the work leaves the command thread.
+#[tauri::command]
+async fn open_hermes_desktop(session_id: Option<String>) -> bool {
+    tauri::async_runtime::spawn_blocking(move || platform::open_hermes_desktop(session_id.as_deref()))
+        .await
+        .unwrap_or(false)
+}
+
 /// The file behind a live diff, if it may be handed to the editor: an existing
 /// regular file given by its full path. Anything else — a relative path, a
 /// folder, a path `code` could read as an option — goes no further.
@@ -952,6 +961,7 @@ pub fn run() {
             launch::pick_folder,
             launch::drop_into_session,
             open_claude_desktop,
+            open_hermes_desktop,
             open_file_in_vscode,
             quit_app,
             hooks_status,

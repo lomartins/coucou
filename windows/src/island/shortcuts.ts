@@ -11,9 +11,8 @@ import { Bridge, onEvent } from "../core/bridge";
 import type { BotEmoteName, IslandViewName } from "../core/layout";
 import { cyclePill, islandKeyAction, navigate, pillByNumber, type IslandKeyAction } from "../core/shortcuts";
 import { Sound } from "../core/sound";
+import { openSessionOf } from "../core/hermes";
 import { State } from "../core/state";
-
-const CLAUDE_DESKTOP_ID = "agent_claude-desktop";
 
 /** What the shortcuts need from the island. */
 export interface ShortcutHost {
@@ -92,9 +91,7 @@ export function runGlobalShortcut(host: ShortcutHost, action: string, resume: ()
     // terminal": the session's own window when it was found, else its folder
     // in VS Code; the Claude app for a Claude Desktop session.
     case "jumpToTerminal": {
-      const task = State.focusTask;
-      if (task?.id === CLAUDE_DESKTOP_ID) void Bridge.openClaudeDesktop();
-      else void Bridge.openSession(task?.sessionId ?? null, task?.sessionCwd ?? null);
+      openSessionOf(State.focusTask);
       if (State.mode === "expanded") host.collapse();
       break;
     }

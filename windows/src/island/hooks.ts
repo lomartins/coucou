@@ -8,6 +8,7 @@
 import { Bridge, onEvent } from "../core/bridge";
 import { buildFileDiff, fileName, makeDiffStep, toOneLine } from "../core/diff";
 import { Sound } from "../core/sound";
+import { noteHermesPlatform } from "../core/hermes";
 import { State, type ApprovalInfo, type AskedQuestion } from "../core/state";
 import { pillDefinition } from "../core/pills";
 import { agentColor, agentName, takesCard, validateAgent } from "./agents";
@@ -452,7 +453,8 @@ function handleHook(island: Island, payload: HookPayload) {
     case "SessionStart":
       ensurePill();
       clearFinalLine(agentId);
-      // Hermes through its gateway says where the session comes from.
+      // Hermes says where the session comes from: its app, a terminal, or a gateway.
+      if (validAgent === "hermes") noteHermesPlatform(sessionId, payload.platform);
       if (validAgent === "hermes" && payload.platform && payload.platform !== "cli") {
         State.appendStep(agentId, payload.platform.charAt(0).toUpperCase() + payload.platform.slice(1));
       }

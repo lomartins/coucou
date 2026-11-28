@@ -7,7 +7,8 @@
 // lost, the list fills again with the next sessions. The terminal itself is
 // opened by Rust (src-tauri/src/launch.rs).
 
-import type { AgentTask } from "./state";
+import type { AgentTask, Settings } from "./state";
+import { CLAUDE_DESKTOP_ID, HERMES_ID } from "./hermes";
 import { HOST_OS } from "./pills";
 import { t } from "../i18n/i18n";
 
@@ -114,11 +115,15 @@ export class Launcher {
   }
 }
 
-/** The agent a new session starts: the main pill's own tool, Claude Code for any other main pill. */
-export type LaunchAgent = "claude" | "hermes";
+/**
+ * The agent a new session starts: the main pill's own tool, Claude Code for any other main
+ * pill. Hermes starts in your terminal, or in the Hermes app when Settings says so.
+ */
+export type LaunchAgent = "claude" | "hermes" | "hermes-desktop";
 
-export function launchAgent(mainPillId: string): LaunchAgent {
-  return mainPillId === "agent_hermes" ? "hermes" : "claude";
+export function launchAgent(mainPillId: string, settings: Pick<Settings, "hermesApp">): LaunchAgent {
+  if (mainPillId !== HERMES_ID) return "claude";
+  return settings.hermesApp === "desktop" ? "hermes-desktop" : "hermes";
 }
 
 /**
@@ -126,17 +131,26 @@ export function launchAgent(mainPillId: string): LaunchAgent {
  * argument of its own t(), which is how the i18n test finds the keys.
  */
 export function launchTexts(agent: LaunchAgent): { title: string; ask: string; hint: string } {
-  return agent === "hermes"
-    ? {
+  switch (agent) {
+    case "hermes-desktop":
+      return {
+        title: t("New Hermes session"),
+        ask: t("What should Hermes do?"),
+        hint: t("Opens the Hermes app. Your words are copied: paste them there."),
+      };
+    case "hermes":
+      return {
         title: t("New Hermes session"),
         ask: t("What should Hermes do?"),
         hint: t("Opens your terminal in the project, with Hermes and your words."),
-      }
-    : {
+      };
+    default:
+      return {
         title: t("New Claude Code session"),
         ask: t("What should Claude do?"),
         hint: t("Opens your terminal in the project, with Claude Code and your words."),
       };
+  }
 }
 
 /** The one launcher of this window. */
@@ -144,7 +158,6 @@ export const Launch = new Launcher(HOST_OS === "windows");
 
 // ── Drop on a session ─────────────────────────────────────────────────────────
 
-const CLAUDE_DESKTOP_ID = "agent_claude-desktop";
 
 /** Sessions offered while a file is dragged over the island: three at most. */
 export const MAX_DROP_TARGETS = 3;

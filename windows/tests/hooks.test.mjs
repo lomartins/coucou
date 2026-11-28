@@ -8,6 +8,7 @@ import { calls, emit, sent } from "./tauri.mjs";
 import { registerHookHandlers, restoreAlertFocus } from "../src/island/hooks.ts";
 import { DEFAULT_SETTINGS, State } from "../src/core/state.ts";
 import { Sound } from "../src/core/sound.ts";
+import { hermesInApp } from "../src/core/hermes.ts";
 import { setLanguage } from "../src/i18n/i18n.ts";
 
 const CLAUDE = "integration_claude";
@@ -407,6 +408,22 @@ test("Codex's Interrupt puts its pill back to idle", () => {
   assert.equal(task("agent_codex").state, "thinking");
   hook({ hook_event_name: "Interrupt", session_id: "s1", coucou_agent: "codex" });
   assert.equal(task("agent_codex").state, "idle");
+});
+
+test("a Hermes session says at SessionStart whether it lives in the app, and that is remembered", () => {
+  hook({ hook_event_name: "SessionStart", coucou_agent: "hermes", session_id: "hs-desktop", platform: "desktop" });
+  hook({ hook_event_name: "SessionStart", coucou_agent: "hermes", session_id: "hs-terminal", platform: "cli" });
+  hook({ hook_event_name: "SessionStart", coucou_agent: "hermes", session_id: "hs-gateway", platform: "telegram" });
+  // Whatever the setting, what a session said wins; a gateway session follows the setting.
+  for (const hermesApp of ["cli", "desktop"]) {
+    const settings = { hermesApp };
+    assert.equal(hermesInApp("hs-desktop", settings), true);
+    assert.equal(hermesInApp("hs-terminal", settings), false);
+    assert.equal(hermesInApp("hs-gateway", settings), hermesApp === "desktop");
+  }
+  // Another agent's session says nothing about Hermes.
+  hook({ hook_event_name: "SessionStart", coucou_agent: "codex", session_id: "cx-1", platform: "desktop" });
+  assert.equal(hermesInApp("cx-1", { hermesApp: "cli" }), false);
 });
 
 test("Hermes says where a gateway session comes from", () => {

@@ -13,6 +13,7 @@ import {
 } from "../src/core/shortcuts.ts";
 import { registerShortcutHandlers, runGlobalShortcut, runIslandKey } from "../src/island/shortcuts.ts";
 import { DEFAULT_SETTINGS, State } from "../src/core/state.ts";
+import { noteHermesPlatform } from "../src/core/hermes.ts";
 
 const MAC_IDS = [
   "toggleIsland", "openChat", "goToAlert", "jumpToTerminal", "attachFrontWindow",
@@ -424,6 +425,16 @@ test("the terminal shortcut is the existing Open terminal (the session's window)
   State.setFocus("agent_claude-desktop");
   runGlobalShortcut(host, "jumpToTerminal", resume);
   assert.equal(sent("open_claude_desktop").length, 1);
+});
+
+test("the terminal shortcut opens a Hermes session in the Hermes app when it lives there", () => {
+  noteHermesPlatform("hermes-shortcut", "desktop");
+  State.upsertExternalAgent("agent_hermes", "Hermes", "#FFD700");
+  State.tasks.find((t) => t.id === "agent_hermes").sessionId = "hermes-shortcut";
+  State.setFocus("agent_hermes");
+  runGlobalShortcut(host, "jumpToTerminal", resume);
+  assert.deepEqual(sent("open_hermes_desktop"), [{ sessionId: "hermes-shortcut" }]);
+  assert.deepEqual(sent("open_session"), []);
 });
 
 test("next and previous pill wrap around and open the overview", () => {

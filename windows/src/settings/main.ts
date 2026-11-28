@@ -12,6 +12,7 @@ import {
 } from "../core/shortcuts";
 import { DEFAULT_SETTINGS, type Settings } from "../core/state";
 import { closedIsland } from "../core/closed";
+import { HERMES_ID } from "../core/hermes";
 import type { UpdateStatus } from "../core/update";
 import { SOUND_NAMES } from "../core/sound";
 import {
@@ -528,6 +529,17 @@ function activePillsSection(connected: Record<string, boolean>): HTMLElement {
     settings.activeIntegrations = next.activeIntegrations;
     declaredChanged();
   });
+  // Where Hermes sessions open from the island: shown only while Hermes is one of the pills.
+  const hermesApp = h("select", {}) as HTMLSelectElement;
+  hermesApp.append(
+    h("option", { value: "cli", text: t("Your terminal") }),
+    h("option", { value: "desktop", text: t("The Hermes app") }),
+  );
+  hermesApp.addEventListener("change", () => {
+    settings.hermesApp = hermesApp.value === "desktop" ? "desktop" : "cli";
+    void save();
+  });
+  const hermesRow = h("div", { class: "row" }, h("label", { text: t("Hermes sessions open in") }), hermesApp);
   const groups = h("div", { style: "display:flex;flex-direction:column;gap:12px" });
 
   /** Why a pill would show nothing yet, as on the Mac's row. */
@@ -570,6 +582,8 @@ function activePillsSection(connected: Record<string, boolean>): HTMLElement {
     slots.textContent = t("{used}/{max} slots in use — the main tool doesn't take one.", { used, max: MAX_ACTIVE });
     slots.classList.toggle("full", used >= MAX_ACTIVE);
     main.value = settings.mainPill;
+    hermesApp.value = settings.hermesApp === "desktop" ? "desktop" : "cli";
+    hermesRow.style.display = settings.mainPill === HERMES_ID || settings.activeIntegrations.includes(HERMES_ID) ? "" : "none";
     clear(groups);
     for (const cat of PILL_CATEGORIES) {
       if (cat.id === "service") continue;
@@ -588,6 +602,7 @@ function activePillsSection(connected: Record<string, boolean>): HTMLElement {
     h("div", { class: "hint", text: t("Choose the tools you use. Coucou only shows what you declare here.") }),
     slots,
     h("div", { class: "row" }, h("label", { text: t("Main tool") }), main),
+    hermesRow,
     groups,
   );
 }

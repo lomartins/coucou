@@ -387,6 +387,169 @@ pub fn open_claude_desktop() -> bool {
     )
 }
 
+// ── The Hermes desktop app ────────────────────────────────────────────────────
+//
+// An Electron app that runs once: a second copy started with a `hermes://open/<session>`
+// link hands it to the running one and exits at once, and the running one shows that
+// session. So the binary of the running app, started again with its own flags and the
+// link, is how a session is opened in the window the user already has.
+
+/// The app id of the Hermes desktop app's windows.
+const HERMES_CLASS: &str = "com.nousresearch.hermes";
+/// Its small floating bar has the same app id and this title: never the window to bring forward.
+const HERMES_HUD_TITLE: &str = "Hermes HUD";
+/// Its main window's title.
+const HERMES_TITLE: &str = "Hermes";
+const HERMES_DESKTOP_ENTRY: &str = "com.nousresearch.hermes.desktop";
+
+/// The link that opens a session in the app. A session id is 1 to 128 characters,
+/// each a letter, a digit, '-' or '_': nothing that could change the link's path or
+/// be read as an option, whatever a hook payload carried. Anything else has no link.
+fn hermes_link(session: &str) -> Option<String> {
+    let valid = (1..=128).contains(&session.len())
+        && session.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+    valid.then(|| format!("hermes://open/{session}"))
+}
+
+/// Whether this command line (the arguments after the program's name) is the app's main
+/// process. Electron's helpers (zygote, GPU, renderer…) all carry `--type=…`.
+fn is_hermes_main(args: &[String]) -> bool {
+    !args.iter().any(|a| a.starts_with("--type="))
+}
+
+/// The flags of a running copy to repeat on the second one, so it reads the same
+/// way (`--ozone-platform=wayland` decides how its window is made).
+fn hermes_flags(args: &[String]) -> Vec<String> {
+    args.iter().filter(|a| a.starts_with("--") && !a.starts_with("--type=")).cloned().collect()
+}
+
+/// The flags to repeat when `args` is the app's main process; `None` for a helper.
+fn hermes_main_flags(args: &[String]) -> Option<Vec<String>> {
+    is_hermes_main(args).then(|| hermes_flags(args))
+}
+
+/// The window to bring forward among those the compositor lists: the app's own, never
+/// its floating bar. One titled exactly "Hermes" first, else the first that is not the bar.
+fn pick_hermes_window(clients: &[hypr::Client]) -> Option<&hypr::Client> {
+    let ours = || clients.iter().filter(|c| c.class == HERMES_CLASS && c.title != HERMES_HUD_TITLE);
+    ours().find(|c| c.title == HERMES_TITLE).or_else(|| ours().next())
+}
+
+/// A running copy of the app: the binary and flags to start again, and its window when
+/// the compositor showed one (Hyprland).
+struct HermesApp {
+    exe: PathBuf,
+    flags: Vec<String>,
+    window: Option<String>,
+}
+
+/// The arguments of a process, without its name.
+fn process_args(pid: u32) -> Option<Vec<String>> {
+    let raw = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+    Some(raw.split(|b| *b == 0).skip(1).filter(|a| !a.is_empty()).map(|a| String::from_utf8_lossy(a).into_owned()).collect())
+}
+
+/// The app's main process, found in /proc: a program named exactly "Hermes", with its
+/// "resources" folder beside it (Electron's layout), and no `--type=` argument. The app
+/// can run as a pair of such processes, the first one started without the flags it passes
+/// on to the one that really runs; the one with the most flags is the one to copy.
+fn find_hermes_process() -> Option<HermesApp> {
+    let mut best: Option<HermesApp> = None;
+    for entry in std::fs::read_dir("/proc").ok()?.flatten() {
+        let Some(pid) = entry.file_name().to_str().and_then(|n| n.parse::<u32>().ok()) else { continue };
+        let Ok(exe) = std::fs::read_link(format!("/proc/{pid}/exe")) else { continue };
+        if exe.file_name().and_then(|n| n.to_str()) != Some("Hermes") || !exe.parent().is_some_and(|d| d.join("resources").is_dir()) {
+            continue;
+        }
+        let Some(flags) = process_args(pid).and_then(|args| hermes_main_flags(&args)) else { continue };
+        if best.as_ref().is_none_or(|b| flags.len() > b.flags.len()) {
+            best = Some(HermesApp { exe, flags, window: None });
+        }
+    }
+    best
+}
+
+/// The running app: its window on Hyprland, else its process.
+fn find_hermes_app() -> Option<HermesApp> {
+    if hypr::available() {
+        let clients = hypr::clients();
+        if let Some(client) = pick_hermes_window(&clients) {
+            let exe = std::fs::read_link(format!("/proc/{}/exe", client.pid)).ok();
+            let args = process_args(client.pid);
+            if let (Some(exe), Some(args)) = (exe, args) {
+                return Some(HermesApp { exe, flags: hermes_flags(&args), window: Some(client.address.clone()) });
+            }
+        }
+    }
+    find_hermes_process()
+}
+
+/// Starts a program on its own: no terminal, its own process group, and reaped when it
+/// exits so it never lingers as a zombie.
+fn spawn_detached(program: &Path, args: &[String]) -> bool {
+    use std::os::unix::process::CommandExt;
+    use std::process::Stdio;
+    let mut cmd = Command::new(program);
+    cmd.args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).process_group(0);
+    match no_console(&mut cmd).spawn() {
+        Ok(mut child) => {
+            let _ = std::thread::Builder::new().name("coucou-hermes-child".into()).spawn(move || {
+                let _ = child.wait();
+            });
+            true
+        }
+        Err(err) => {
+            crate::log::line(format!("hermes app: could not start {}: {err}", program.file_name().and_then(|n| n.to_str()).unwrap_or("it")));
+            false
+        }
+    }
+}
+
+/// The Hermes desktop app, with `session` shown when it is already running.
+///
+/// Running: a second copy of its binary, started with the same flags and the session's
+/// link, hands the link to the running one and exits. On Hyprland the window is then
+/// focused here: the compositor ignores the app's own request to come forward. Elsewhere
+/// the second copy's activation is what brings the window forward, so with no link it is
+/// started with the flags alone.
+///
+/// Not running: the app is started through its desktop entry, else `hermes desktop`. A
+/// cold start does not carry the session: the app opens on its own last view.
+///
+/// True when the app was brought forward or started.
+pub fn open_hermes_desktop(session: Option<&str>) -> bool {
+    let link = session.and_then(hermes_link);
+    let (done, what) = match find_hermes_app() {
+        Some(app) => {
+            let mut args = app.flags.clone();
+            let spawned = match (&link, &app.window) {
+                (Some(link), _) => {
+                    args.push(link.clone());
+                    spawn_detached(&app.exe, &args)
+                }
+                (None, None) => spawn_detached(&app.exe, &args),
+                (None, Some(_)) => false,
+            };
+            let focused = app.window.as_deref().is_some_and(hypr::focus);
+            let done = spawned || focused;
+            (done, if done { "brought forward" } else { "running, but could not be brought forward" })
+        }
+        None if desktop_entry_exists(HERMES_DESKTOP_ENTRY) => {
+            let started = spawn_detached(Path::new("gtk-launch"), &["com.nousresearch.hermes".to_string()]);
+            (started, if started { "started" } else { "could not be started" })
+        }
+        None => match find_on_path("hermes") {
+            Some(hermes) => {
+                let started = spawn_detached(&hermes, &["desktop".to_string()]);
+                (started, if started { "started" } else { "could not be started" })
+            }
+            None => (false, "not found"),
+        },
+    };
+    crate::log::line(format!("hermes app: {what}"));
+    done
+}
+
 /// A desktop entry with this file name in the system's or the user's
 /// applications folders (XDG_DATA_HOME, then XDG_DATA_DIRS).
 fn desktop_entry_exists(file: &str) -> bool {
@@ -561,6 +724,8 @@ pub(crate) mod hypr {
         pub address: String,
         pub pid: u32,
         pub title: String,
+        /// The app id the window announced (`com.nousresearch.hermes`), empty when it sent none.
+        pub class: String,
     }
 
     pub fn clients() -> Vec<Client> {
@@ -579,6 +744,7 @@ pub(crate) mod hypr {
                             address: c.get("address")?.as_str()?.to_string(),
                             pid: c.get("pid")?.as_u64()? as u32,
                             title: c.get("title").and_then(|t| t.as_str()).unwrap_or_default().to_string(),
+                            class: c.get("class").and_then(|t| t.as_str()).unwrap_or_default().to_string(),
                         })
                     })
                     .collect()
@@ -1259,13 +1425,74 @@ mod tests {
         assert_eq!(hypr::layer_rect_from(&layers, "coucou-pill", 42), None);
 
         let clients: serde_json::Value = serde_json::from_str(
-            r#"[{"address": "0x55aa", "mapped": true, "pid": 11622, "title": "nvim"},
-                {"address": "0x55bb", "mapped": false, "pid": 5, "title": "gone"}]"#,
+            r#"[{"address": "0x55aa", "mapped": true, "pid": 11622, "title": "nvim", "class": "kitty"},
+                {"address": "0x55bb", "mapped": false, "pid": 5, "title": "gone", "class": "kitty"},
+                {"address": "0x55cc", "mapped": true, "pid": 6, "title": "no class here"}]"#,
         )
         .unwrap();
         let list = hypr::clients_from(&clients);
-        assert_eq!(list.len(), 1);
+        assert_eq!(list.len(), 2);
         assert_eq!((list[0].address.as_str(), list[0].pid, list[0].title.as_str()), ("0x55aa", 11622, "nvim"));
+        assert_eq!(list[0].class, "kitty");
+        assert_eq!(list[1].class, "", "a window that sent no app id has an empty class");
+    }
+
+    fn args(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    fn client(address: &str, title: &str, class: &str) -> hypr::Client {
+        hypr::Client { address: address.into(), pid: 1, title: title.into(), class: class.into() }
+    }
+
+    #[test]
+    fn a_session_id_makes_a_link_and_nothing_else_does() {
+        assert_eq!(
+            hermes_link("local-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef").as_deref(),
+            Some("hermes://open/local-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+        );
+        assert_eq!(hermes_link("a_B-9").as_deref(), Some("hermes://open/a_B-9"));
+        assert_eq!(hermes_link(&"x".repeat(128)).map(|l| l.len()), Some("hermes://open/".len() + 128));
+        assert_eq!(hermes_link(""), None);
+        assert_eq!(hermes_link(&"x".repeat(129)), None);
+        for bad in ["a/b", "a:b", "..", "a..b", "a b", "a%2Fb", "a?x=1", "a#b", "é", "a\n"] {
+            assert_eq!(hermes_link(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn only_the_main_process_of_the_hermes_app_is_started_again_with_its_flags() {
+        let main = args(&["--disable-setuid-sandbox", "--ozone-platform=wayland"]);
+        assert!(is_hermes_main(&main));
+        assert_eq!(hermes_main_flags(&main), Some(main.clone()));
+
+        let helper = args(&["--type=zygote", "--no-zygote-sandbox"]);
+        assert!(!is_hermes_main(&helper));
+        assert_eq!(hermes_main_flags(&helper), None);
+
+        // A bare start has no flags; what is not a flag (a link, a path) is never repeated.
+        assert_eq!(hermes_main_flags(&[]), Some(Vec::new()));
+        assert_eq!(hermes_main_flags(&args(&["--a=1", "hermes://open/x", "file", "--b"])), Some(args(&["--a=1", "--b"])));
+        // The flags of a window's own process, whatever it is, never repeat a --type.
+        assert_eq!(hermes_flags(&args(&["--type=gpu-process", "--x"])), args(&["--x"]));
+    }
+
+    #[test]
+    fn the_hermes_window_is_the_apps_own_never_its_floating_bar() {
+        let list = [
+            client("0x1", "Hermes", "kitty"),
+            client("0x2", "Hermes HUD", "com.nousresearch.hermes"),
+            client("0x3", "Hermes - project", "com.nousresearch.hermes"),
+            client("0x4", "Hermes", "com.nousresearch.hermes"),
+        ];
+        // Titled exactly "Hermes" wins over an earlier window of the app.
+        assert_eq!(pick_hermes_window(&list).map(|c| c.address.as_str()), Some("0x4"));
+        // Without one, the first that is not the bar.
+        assert_eq!(pick_hermes_window(&list[1..3]).map(|c| c.address.as_str()), Some("0x3"));
+        // The bar alone, another program's window of the same title, or nothing: none.
+        assert!(pick_hermes_window(&list[1..2]).is_none());
+        assert!(pick_hermes_window(&list[..1]).is_none());
+        assert!(pick_hermes_window(&[]).is_none());
     }
 
     #[test]

@@ -102,13 +102,16 @@ export function buildLaunch(actions: ViewActions): ViewHost {
 
   async function start() {
     if (busy) return;
-    const folder = Launch.folder;
+    const agent = launchAgent(State.mainPillId, State.settings);
+    // The Hermes app has its own project: no folder to ask for, and nothing to type is fine too.
+    const inApp = agent === "hermes-desktop";
+    const folder = inApp ? (Launch.folder ?? HOME_FOLDER) : Launch.folder;
     if (!folder) {
       void chooseFolder();
       return;
     }
     busy = true;
-    const ok = await Bridge.launchSession(folder, input.value, launchAgent(State.mainPillId));
+    const ok = await Bridge.launchSession(folder, input.value, agent);
     busy = false;
     if (!ok) {
       failed = true;
@@ -140,14 +143,19 @@ export function buildLaunch(actions: ViewActions): ViewHost {
   function sync() {
     const folder = Launch.folder;
     // The main pill picks the agent (Hermes when it is the main pill); read on each sync, so a change in Settings shows at once.
-    const texts = launchTexts(launchAgent(State.mainPillId));
+    const agent = launchAgent(State.mainPillId, State.settings);
+    const inApp = agent === "hermes-desktop";
+    const texts = launchTexts(agent);
     title.textContent = texts.title;
     input.setAttribute("placeholder", texts.ask);
     projectLabel.textContent = folder ? projectName(folder) : t("Choose a project");
     projectBtn.title = folder ?? "";
     projectBtn.classList.toggle("open", menuOpen);
-    send.disabled = folder == null;
-    hint.textContent = failed ? t("Couldn't open the terminal in this folder.") : texts.hint;
+    // The Hermes app has its own project: the button is not offered, and the card can always send.
+    projectBtn.style.display = inApp ? "none" : "";
+    send.disabled = !inApp && folder == null;
+    const failure = inApp ? t("Couldn't open the Hermes app.") : t("Couldn't open the terminal in this folder.");
+    hint.textContent = failed ? failure : texts.hint;
     hint.classList.toggle("is-failed", failed);
   }
 

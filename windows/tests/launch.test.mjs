@@ -239,10 +239,21 @@ test("the project menu lists home, the projects, then Choose a folder…", async
 // ── Hermes as the main pill ───────────────────────────────────────────────────
 
 test("the main pill picks the agent a new session starts: Hermes for Hermes, Claude Code for any other", () => {
-  assert.equal(launchAgent("agent_hermes"), "hermes");
-  for (const id of ["integration_claude", "integration_cursor", "agent_codex", "", "nope"]) assert.equal(launchAgent(id), "claude", id);
+  const cli = { hermesApp: "cli" };
+  const app = { hermesApp: "desktop" };
+  assert.equal(launchAgent("agent_hermes", cli), "hermes");
+  assert.equal(launchAgent("agent_hermes", app), "hermes-desktop");
+  // Anything but "desktop" reads as the terminal.
+  assert.equal(launchAgent("agent_hermes", { hermesApp: "Desktop" }), "hermes");
+  for (const id of ["integration_claude", "integration_cursor", "agent_codex", "", "nope"]) {
+    assert.equal(launchAgent(id, cli), "claude", id);
+    assert.equal(launchAgent(id, app), "claude", id);
+  }
   assert.equal(launchTexts("claude").title, "New Claude Code session");
   assert.equal(launchTexts("hermes").title, "New Hermes session");
+  assert.equal(launchTexts("hermes-desktop").title, "New Hermes session");
+  assert.equal(launchTexts("hermes-desktop").ask, "What should Hermes do?");
+  assert.equal(launchTexts("hermes-desktop").hint, "Opens the Hermes app. Your words are copied: paste them there.");
 });
 
 test("with Hermes as the main pill the card says Hermes and asks Rust for it", async () => {
@@ -262,6 +273,52 @@ test("with Hermes as the main pill the card says Hermes and asks Rust for it", a
     assert.deepEqual(sent("launch_session"), [{ folder: "/srv/site", prompt: "add tests", agent: "hermes" }]);
   } finally {
     State.settings.mainPill = saved;
+  }
+});
+
+test("with Hermes in its app the card hides the project, always sends, and sends the app's agent", async () => {
+  const saved = { ...State.settings };
+  State.settings.mainPill = "agent_hermes";
+  State.settings.hermesApp = "desktop";
+  try {
+    Launch.projects = [];
+    Launch.folder = null; // no project is chosen, and none is needed
+    answers.launch_session = true;
+    const { view, did, $ } = card();
+    assert.equal($(".launch-title").textContent, "New Hermes session");
+    assert.equal($(".chat-input").attributes.get("placeholder"), "What should Hermes do?");
+    assert.equal($(".launch-hint").textContent, "Opens the Hermes app. Your words are copied: paste them there.");
+    assert.equal($(".launch-project").style.display, "none");
+    assert.ok(!$(".launch-send").disabled);
+
+    // An empty prompt still starts it: the app only needs to come forward.
+    $(".launch-send").fire("click");
+    await flush();
+    assert.deepEqual(sent("launch_session"), [{ folder: "~", prompt: "", agent: "hermes-desktop" }]);
+    assert.deepEqual(sent("pick_folder"), [], "the app has its own project: no folder is asked for");
+    assert.equal(did.launched, 1);
+
+    // With words: they go along, with the folder the card holds.
+    Launch.folder = "/srv/site";
+    $(".chat-input").value = "add tests";
+    $(".launch-send").fire("click");
+    await flush();
+    assert.deepEqual(sent("launch_session").at(-1), { folder: "/srv/site", prompt: "add tests", agent: "hermes-desktop" });
+
+    // When it could not open, the hint is about the app, not a terminal.
+    answers.launch_session = false;
+    $(".launch-send").fire("click");
+    await flush();
+    assert.equal($(".launch-hint").textContent, "Couldn't open the Hermes app.");
+    assert.ok($(".launch-hint").classList.contains("is-failed"));
+
+    // Back to the terminal: the project button and the folder rule come back.
+    State.settings.hermesApp = "cli";
+    view.sync();
+    assert.equal($(".launch-project").style.display, "");
+    assert.equal($(".launch-hint").textContent, "Couldn't open the terminal in this folder.");
+  } finally {
+    Object.assign(State.settings, saved);
   }
 });
 
