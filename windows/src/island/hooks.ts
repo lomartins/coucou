@@ -9,6 +9,19 @@ import { Bridge, onEvent } from "../core/bridge";
 import { buildFileDiff, fileName, makeDiffStep, toOneLine } from "../core/diff";
 import { Sound } from "../core/sound";
 import { noteHermesPlatform } from "../core/hermes";
+import {
+  commentaryLine,
+  forgetTasks,
+  forgetWords,
+  isApprovalPending,
+  markWords,
+  noteTasks,
+  parseTodos,
+  toolWords,
+  wordsHold,
+  type TodoItem,
+  type Verbs,
+} from "../core/hermes-steps";
 import { State, type ApprovalInfo, type AskedQuestion } from "../core/state";
 import { pillDefinition } from "../core/pills";
 import { agentColor, agentName, takesCard, validateAgent } from "./agents";
@@ -176,6 +189,8 @@ interface HookPayload {
   coucou_kind?: string;
   /** Hermes: where the session runs (telegram, discord…; "cli" in a terminal). */
   platform?: string;
+  /** Hermes's todo_list result, cut down by the plugin and the relay; nothing else carries one. */
+  tool_response?: { todos?: unknown };
   /** "cursor" when Claude Code runs in Cursor's terminal (set by the relay). */
   term_editor?: string;
   /** StatusLine (the plan usage relay): Claude Code's 5-hour and weekly limits. */
@@ -253,6 +268,52 @@ function stepLabel(tool: string, input: Record<string, unknown>): string {
     }
   }
   return label;
+}
+
+/** The words a Hermes tool line is made of, in the interface language. */
+function hermesVerbs(): Verbs {
+  return {
+    runsCommand: t("Runs a command"),
+    reads: t("Reads"),
+    readsSkill: t("Reads a skill"),
+    writes: t("Writes"),
+    edits: t("Edits"),
+    searches: t("Searches"),
+    searchesWeb: t("Searches the web"),
+    fetches: t("Fetches"),
+    agent: t("Agent"),
+  };
+}
+
+/**
+ * A task list as one step line, when the item being worked on is not the one last said.
+ * Claude Code's TodoWrite and Hermes's todo_list both come here.
+ */
+function tasksStep(agentId: string, sessionId: string, items: TodoItem[], speaks: boolean): string | null {
+  const line = noteTasks(`${agentId}|${sessionId}`, items, t(TOOL_LABELS.TodoWrite));
+  // The sentence the agent wrote holds the tool steps back; a task line is the same kind of words.
+  if (line && speaks) markWords(agentId);
+  return line;
+}
+
+/**
+ * The step a tool call adds, or null for none. Hermes's calls are said in words, and
+ * not at all while its newest comment or task line is young (hermes-steps.ts); every
+ * other agent keeps the raw label, except the task list (TodoWrite) which all share.
+ */
+function toolStep(agentId: string, agent: string | null, sessionId: string, tool: string, input: Record<string, unknown>): string | null {
+  const hermes = agent === "hermes";
+  if (tool === "TodoWrite") {
+    const items = parseTodos(input.todos);
+    return items ? tasksStep(agentId, sessionId, items, hermes) : stepLabel(tool, input);
+  }
+  if (!hermes || isApprovalPending(tool)) return stepLabel(tool, input);
+  if (tool === "todo_list") {
+    // Only a call that writes the whole list; the result of any call comes in PostToolUse.
+    const items = input.merge === true ? null : parseTodos(input.todos);
+    return items ? tasksStep(agentId, sessionId, items, true) : null;
+  }
+  return wordsHold(agentId) ? null : toolWords(tool, input, hermesVerbs());
 }
 
 /**
@@ -455,6 +516,9 @@ function handleHook(island: Island, payload: HookPayload) {
       clearFinalLine(agentId);
       // Hermes says where the session comes from: its app, a terminal, or a gateway.
       if (validAgent === "hermes") noteHermesPlatform(sessionId, payload.platform);
+      // A session id can come back (a resumed session): its task list starts afresh.
+      forgetTasks(`${agentId}|${sessionId}`);
+      forgetWords(agentId);
       if (validAgent === "hermes" && payload.platform && payload.platform !== "cli") {
         State.appendStep(agentId, payload.platform.charAt(0).toUpperCase() + payload.platform.slice(1));
       }
@@ -489,9 +553,31 @@ function handleHook(island: Island, payload: HookPayload) {
         surface("overview", true);
       } else {
         State.updateTask(agentId, "working");
-        State.appendStep(agentId, stepLabel(tool, payload.tool_input ?? {}));
+        const step = toolStep(agentId, validAgent, sessionId, tool, payload.tool_input ?? {});
+        if (step) State.appendStep(agentId, step);
         surface("overview", false);
       }
+      break;
+    }
+
+    case "Commentary": {
+      // What a Hermes agent says between its tool calls (the plugin's on_interim_message).
+      if (validAgent !== "hermes") break;
+      // Said by a session that began before Coucou started: this is where it lives.
+      noteHermesPlatform(sessionId, payload.platform);
+      const said = commentaryLine(payload.message);
+      if (!said) break;
+      ensurePill();
+      supersedeStop();
+      clearFinalLine(agentId);
+      State.updateTask(agentId, "working");
+      // The same sentence twice in a row is one step.
+      const steps = State.tasks.find((x) => x.id === agentId)?.steps;
+      if (steps?.[steps.length - 1] !== said) {
+        State.appendStep(agentId, said);
+        markWords(agentId);
+      }
+      surface("overview", false);
       break;
     }
 
@@ -507,6 +593,12 @@ function handleHook(island: Island, payload: HookPayload) {
       }
       State.updateTask(agentId, "working");
       recordDiff(agentId, payload);
+      // Hermes's task list: the full list comes back with every call.
+      if (validAgent === "hermes" && payload.tool_name === "todo_list") {
+        const items = parseTodos(payload.tool_response?.todos);
+        const line = items ? tasksStep(agentId, sessionId, items, true) : null;
+        if (line) State.appendStep(agentId, line);
+      }
       break;
 
     case "PostToolUseFailure":
@@ -585,6 +677,8 @@ function handleHook(island: Island, payload: HookPayload) {
       // Nothing left for the timer to do, and it must not outlive the session: a
       // pill recreated within 5.2 s would be removed by it.
       cancelStopTimer(agentId);
+      forgetTasks(`${agentId}|${sessionId}`);
+      forgetWords(agentId);
       State.clearSessionDiffs(agentId);
       if (isExternalAgent) {
         State.removeTask(agentId);

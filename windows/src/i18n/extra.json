@@ -7743,6 +7743,36 @@
       "tr": "Hermes uygulaması açılamadı.",
       "ko": "Hermes 앱을 열 수 없습니다.",
       "ja": "Hermes アプリを開けませんでした。"
+    },
+    "Runs a command": {
+      "zh-Hans": "执行命令",
+      "hi": "कमांड चलाता है",
+      "es": "Ejecuta un comando",
+      "ar": "يُشغّل أمرًا",
+      "fr": "Exécute une commande",
+      "bn": "একটি কমান্ড চালায়",
+      "pt-BR": "Executa um comando",
+      "ru": "Запускает команду",
+      "id": "Menjalankan perintah",
+      "de": "Führt einen Befehl aus",
+      "tr": "Komut çalıştırıyor",
+      "ko": "명령 실행",
+      "ja": "コマンドを実行"
+    },
+    "Reads a skill": {
+      "zh-Hans": "读取技能",
+      "hi": "एक स्किल पढ़ता है",
+      "es": "Lee una habilidad",
+      "ar": "يقرأ مهارة",
+      "fr": "Lit une compétence",
+      "bn": "একটি স্কিল পড়ে",
+      "pt-BR": "Lê uma habilidade",
+      "ru": "Читает навык",
+      "id": "Membaca skill",
+      "de": "Liest einen Skill",
+      "tr": "Bir beceri okuyor",
+      "ko": "스킬 읽기",
+      "ja": "スキルを読み取り"
     }
   }
 }

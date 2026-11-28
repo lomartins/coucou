@@ -9,6 +9,7 @@ import { registerHookHandlers, restoreAlertFocus } from "../src/island/hooks.ts"
 import { DEFAULT_SETTINGS, State } from "../src/core/state.ts";
 import { Sound } from "../src/core/sound.ts";
 import { hermesInApp } from "../src/core/hermes.ts";
+import { forgetTasks, forgetWords, setStepClock } from "../src/core/hermes-steps.ts";
 import { setLanguage } from "../src/i18n/i18n.ts";
 
 const CLAUDE = "integration_claude";
@@ -43,6 +44,10 @@ beforeEach(() => {
   State.focusBeforeApproval = null;
   State.settings = { ...DEFAULT_SETTINGS };
   State.loadIntegrationTasks();
+  // Words from an earlier test must not hold this one's tool steps back.
+  forgetWords("agent_hermes");
+  forgetTasks("agent_hermes|hw-1");
+  setStepClock(null);
 });
 
 // hooks.ts keeps timer handles between events: the 110 s approval timeout, and
@@ -925,4 +930,208 @@ test("Antigravity questions without usable text still alert with a translated la
   }
   assert.equal(asked.length, 5);
   assert.ok(asked.every((request) => request === "alert:overview"));
+});
+
+// ── Hermes in words ───────────────────────────────────────────────────────────
+
+const HERMES = "agent_hermes";
+const hermes = (payload) => hook({ coucou_agent: "hermes", session_id: "hw-1", ...payload });
+const commentary = (message, extra = {}) => hermes({ hook_event_name: "Commentary", message, ...extra });
+const pre = (tool_name, tool_input = {}) => hermes({ hook_event_name: "PreToolUse", tool_name, tool_input });
+/** A result lands on a pill that is there: the session has started. */
+const started = () => hermes({ hook_event_name: "SessionStart" });
+const todoList = [
+  { id: "1", content: "Read the relay", status: "completed" },
+  { id: "2", content: "Update the unit tests", status: "in_progress" },
+  { id: "3", content: "Ship it", status: "pending" },
+  { id: "4", content: "Dropped idea", status: "cancelled" },
+];
+
+test("a Hermes comment is the step line, and the pill is working", () => {
+  hermes({ hook_event_name: "SessionStart", platform: "cli" });
+  commentary("**Let me check** the `build log` first. Then I will fix it.");
+  assert.deepEqual(task(HERMES).steps, ["Let me check the build log first."]);
+  assert.equal(task(HERMES).state, "working");
+  assert.equal(task(HERMES).stepIndex, 0);
+});
+
+test("a comment is activity: it ends a Stop's return to idle and clears the final line", () => {
+  hermes({ hook_event_name: "SessionStart" });
+  hermes({ hook_event_name: "Stop", last_assistant_message: "All done." });
+  assert.equal(task(HERMES).state, "finished");
+  assert.equal(task(HERMES).finalLine, "All done.");
+  commentary("Another look.");
+  assert.equal(task(HERMES).state, "working");
+  assert.equal(task(HERMES).finalLine, null);
+  // The 5.2 s timer Stop armed must not put the pill back to idle over it.
+  seconds(6);
+  assert.equal(task(HERMES).state, "working");
+});
+
+test("a comment tells where a session that began before Coucou lives", () => {
+  commentary("Looking at the files.", { session_id: "hw-late", platform: "desktop" });
+  assert.equal(hermesInApp("hw-late", { hermesApp: "cli" }), true);
+  commentary("Looking at the files.", { session_id: "hw-late-2", platform: "cli" });
+  assert.equal(hermesInApp("hw-late-2", { hermesApp: "desktop" }), false);
+  // No platform said: the setting decides.
+  commentary("Looking at the files.", { session_id: "hw-late-3" });
+  assert.equal(hermesInApp("hw-late-3", { hermesApp: "desktop" }), true);
+});
+
+test("the same comment twice in a row is one step, and an empty one is none", () => {
+  commentary("Checking the build.");
+  commentary("Checking the build.");
+  commentary("   ");
+  commentary("Now the tests.");
+  commentary("Checking the build.");
+  assert.deepEqual(task(HERMES).steps, ["Checking the build.", "Now the tests.", "Checking the build."]);
+});
+
+test("another agent's Commentary is ignored", () => {
+  hook({ hook_event_name: "Commentary", coucou_agent: "codex", session_id: "c1", message: "Hello." });
+  assert.equal(task("agent_codex"), undefined);
+});
+
+test("a terminal call right after a comment adds no step, and 21 seconds later it says it runs a command", () => {
+  let now = 5_000_000;
+  setStepClock(() => now);
+  commentary("Let me check the build log first.");
+  now += 2_000;
+  pre("terminal", { command: "cd ~/labs/coucou-src && git add -A" });
+  assert.deepEqual(task(HERMES).steps, ["Let me check the build log first."]);
+  // The pill still works, and the island is still revealed.
+  assert.equal(task(HERMES).state, "working");
+  now += 17_000; // 19 s after the comment
+  pre("terminal", { command: "ls" });
+  assert.equal(task(HERMES).steps.length, 1);
+  now += 2_000; // 21 s
+  pre("terminal", { command: "git status" });
+  assert.deepEqual(task(HERMES).steps, ["Let me check the build log first.", "Runs a command"]);
+  // The command text is never on the line.
+  assert.ok(!task(HERMES).steps.join().includes("git"));
+});
+
+test("with no words yet, Hermes's tools are said in words", () => {
+  pre("read_file", { path: "/home/me/proj/src/main.rs" });
+  pre("web_search", { query: "tauri focus" });
+  pre("tool_search", { query: "figma" });
+  pre("tool_call", { calls: [{ name: "skill_view", arguments: { name: "github" } }] });
+  pre("mcp_figma_figma_get_node", { id: "1" });
+  assert.deepEqual(task(HERMES).steps, ["Reads · main.rs", "Searches the web · tauri focus", "Reads a skill · github", "figma get node"]);
+});
+
+test("Hermes's tool words follow the interface language", () => {
+  setLanguage("fr");
+  pre("terminal", { command: "ls" });
+  assert.deepEqual(task(HERMES).steps, ["Exécute une commande"]);
+});
+
+test("Hermes's pending approval keeps its own line and is never held back", () => {
+  commentary("Trying the deploy.");
+  pre("⏳ Approval pending in Hermes", { command: "rm -rf build", description: "delete" });
+  assert.deepEqual(task(HERMES).steps, ["Trying the deploy.", "⏳ Approval pending in Hermes · rm -rf build"]);
+});
+
+test("a todo_list result adds the Tasks line, once per item being worked on", () => {
+  started();
+  hermes({ hook_event_name: "PostToolUse", tool_name: "todo_list", tool_response: { todos: todoList } });
+  assert.deepEqual(task(HERMES).steps, ["Tasks 2/3 · Update the unit tests"]);
+  // The same list again: nothing.
+  hermes({ hook_event_name: "PostToolUse", tool_name: "todo_list", tool_response: { todos: todoList } });
+  assert.equal(task(HERMES).steps.length, 1);
+  // The next item (a merge answers with the whole list).
+  const next = todoList.map((i) => (i.id === "2" ? { ...i, status: "completed" } : i.id === "3" ? { ...i, status: "in_progress" } : i));
+  hermes({ hook_event_name: "PostToolUse", tool_name: "todo_list", tool_response: { todos: next } });
+  assert.equal(task(HERMES).steps.at(-1), "Tasks 3/3 · Ship it");
+  const done = next.map((i) => ({ ...i, status: i.status === "cancelled" ? "cancelled" : "completed" }));
+  hermes({ hook_event_name: "PostToolUse", tool_name: "todo_list", tool_response: { todos: done } });
+  assert.equal(task(HERMES).steps.at(-1), "Tasks 3/3");
+});
+
+test("a todo_list result in another language says Tâches", () => {
+  started();
+  setLanguage("fr");
+  hermes({ hook_event_name: "PostToolUse", tool_name: "todo_list", tool_response: { todos: todoList } });
+  assert.deepEqual(task(HERMES).steps, ["Tâches 2/3 · Update the unit tests"]);
+});
+
+test("a todo_list write is the fallback when no result came, and its result then adds nothing", () => {
+  pre("todo_list", { todos: todoList });
+  assert.deepEqual(task(HERMES).steps, ["Tasks 2/3 · Update the unit tests"]);
+  hermes({ hook_event_name: "PostToolUse", tool_name: "todo_list", tool_response: { todos: todoList } });
+  assert.equal(task(HERMES).steps.length, 1);
+});
+
+test("a todo_list read or merge adds no step before its result", () => {
+  started();
+  pre("todo_list", {});
+  pre("todo_list", { todos: [{ id: "9", content: "x", status: "pending" }], merge: true });
+  hermes({ hook_event_name: "PostToolUse", tool_name: "todo_list" });
+  hermes({ hook_event_name: "PostToolUse", tool_name: "todo_list", tool_response: { todos: "nope" } });
+  hermes({ hook_event_name: "PostToolUse", tool_name: "todo_list", tool_response: { todos: [] } });
+  assert.deepEqual(task(HERMES).steps, []);
+  // The merge's result carries the whole list.
+  hermes({ hook_event_name: "PostToolUse", tool_name: "todo_list", tool_response: { todos: todoList } });
+  assert.equal(task(HERMES).steps.length, 1);
+});
+
+test("a Tasks line holds the tool steps back like a comment does", () => {
+  started();
+  let now = 9_000_000;
+  setStepClock(() => now);
+  hermes({ hook_event_name: "PostToolUse", tool_name: "todo_list", tool_response: { todos: todoList } });
+  now += 5_000;
+  pre("read_file", { path: "/a/b.txt" });
+  assert.equal(task(HERMES).steps.length, 1);
+  now += 16_000;
+  pre("read_file", { path: "/a/b.txt" });
+  assert.deepEqual(task(HERMES).steps.at(-1), "Reads · b.txt");
+});
+
+test("a tool result of Hermes other than the task list is ignored", () => {
+  started();
+  hermes({ hook_event_name: "PostToolUse", tool_name: "terminal", tool_response: { todos: todoList } });
+  assert.deepEqual(task(HERMES).steps, []);
+});
+
+test("another agent's Bash step is unchanged", () => {
+  hook({ hook_event_name: "PreToolUse", coucou_agent: "codex", session_id: "c1", tool_name: "Bash", tool_input: { command: "git status --short && ls" } });
+  assert.deepEqual(task("agent_codex").steps, ["Runs · git status --short && ls"]);
+  hook({ hook_event_name: "PreToolUse", tool_name: "Bash", session_id: "cl1", cwd: "/p/proj", tool_input: { command: "npm test" } });
+  assert.deepEqual(task(CLAUDE).steps, ["Runs · npm test"]);
+  // A tool Hermes would say in words is another agent's raw label.
+  hook({ hook_event_name: "PreToolUse", coucou_agent: "codex", session_id: "c1", tool_name: "terminal", tool_input: { command: "ls" } });
+  assert.equal(task("agent_codex").steps.at(-1), "terminal · ls");
+});
+
+test("Claude Code's TodoWrite gets the same Tasks line", () => {
+  const input = {
+    todos: [
+      { content: "Fix the bug", status: "completed", activeForm: "Fixing the bug" },
+      { content: "Add a test", status: "in_progress", activeForm: "Adding a test" },
+      { content: "Ship", status: "pending", activeForm: "Shipping" },
+    ],
+  };
+  hook({ hook_event_name: "PreToolUse", tool_name: "TodoWrite", session_id: "cl-todo", cwd: "/p/proj", tool_input: input });
+  assert.deepEqual(task(CLAUDE).steps, ["Tasks 2/3 · Adding a test"]);
+  // The same list sent again: no second line.
+  hook({ hook_event_name: "PreToolUse", tool_name: "TodoWrite", session_id: "cl-todo", cwd: "/p/proj", tool_input: input });
+  assert.equal(task(CLAUDE).steps.length, 1);
+  // A call with no list keeps the label it always had.
+  hook({ hook_event_name: "PreToolUse", tool_name: "TodoWrite", session_id: "cl-todo", cwd: "/p/proj", tool_input: {} });
+  assert.equal(task(CLAUDE).steps.at(-1), "Tasks");
+});
+
+test("Claude Code's tool steps are never held back by words", () => {
+  hook({ hook_event_name: "PreToolUse", tool_name: "TodoWrite", session_id: "cl-todo2", cwd: "/p/proj", tool_input: { todos: [{ content: "A", status: "in_progress", activeForm: "Doing A" }] } });
+  hook({ hook_event_name: "PreToolUse", tool_name: "Bash", session_id: "cl-todo2", cwd: "/p/proj", tool_input: { command: "ls" } });
+  assert.deepEqual(task(CLAUDE).steps, ["Tasks 1/1 · Doing A", "Runs · ls"]);
+});
+
+test("a Hermes session's end lets the next one's first task line through", () => {
+  hermes({ hook_event_name: "PostToolUse", tool_name: "todo_list", tool_response: { todos: todoList } });
+  hermes({ hook_event_name: "SessionEnd" });
+  hermes({ hook_event_name: "SessionStart" });
+  hermes({ hook_event_name: "PostToolUse", tool_name: "todo_list", tool_response: { todos: todoList } });
+  assert.deepEqual(task(HERMES).steps, ["Tasks 2/3 · Update the unit tests"]);
 });

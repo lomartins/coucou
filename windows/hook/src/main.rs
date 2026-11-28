@@ -237,8 +237,14 @@ fn prepare(raw: &[u8], args: &Args, env: &dyn Fn(&str) -> Option<String>, cwd: &
     let name = normalize::refine(normalize::event(&raw_event), map);
     map.insert("hook_event_name".into(), Value::String(name.clone()));
 
+    // Hermes's task list is the one tool result worth forwarding: the island
+    // says how far the list has got. It is cut down to what a step line needs.
+    let todos = (args.agent == "hermes" && name == "PostToolUse").then(|| hermes_todos(map)).flatten();
     for field in DROPPED_FIELDS {
         map.remove(*field);
+    }
+    if let Some(todos) = todos {
+        map.insert("tool_response".into(), serde_json::json!({ "todos": todos }));
     }
 
     if map.get("cwd").and_then(Value::as_str).map(str::is_empty).unwrap_or(true) && !cwd.is_empty() {
@@ -275,6 +281,36 @@ fn prepare(raw: &[u8], args: &Args, env: &dyn Fn(&str) -> Option<String>, cwd: &
     let mut line = payload.to_string();
     line.push('\n');
     Some(Event { line, name, question })
+}
+
+/// Most task items forwarded for one Hermes list.
+const MAX_TODOS: usize = 40;
+/// Longest task text forwarded, in characters.
+const MAX_TODO_CONTENT: usize = 160;
+
+/// The task list a Hermes `todo_list` call has just returned, cut down to `id`,
+/// `content` and `status` of at most MAX_TODOS items. `None` for any other tool
+/// and for a result that holds no list, so no other tool result ever goes on.
+fn hermes_todos(map: &Map<String, Value>) -> Option<Vec<Value>> {
+    if map.get("tool_name").and_then(Value::as_str) != Some("todo_list") {
+        return None;
+    }
+    let list = map.get("tool_response")?.get("todos")?.as_array()?;
+    let text = |item: &Value, key: &str| item.get(key).and_then(Value::as_str).unwrap_or_default().to_string();
+    let items = list
+        .iter()
+        .filter(|item| item.is_object())
+        .take(MAX_TODOS)
+        .map(|item| {
+            let id = match item.get("id") {
+                Some(Value::Number(n)) => n.to_string(),
+                _ => text(item, "id"),
+            };
+            let content: String = text(item, "content").chars().take(MAX_TODO_CONTENT).collect();
+            serde_json::json!({ "id": id, "content": content, "status": text(item, "status") })
+        })
+        .collect();
+    Some(items)
 }
 
 /// Which terminal the session runs in. Unlike macOS, Coucou here accepts events
@@ -572,6 +608,63 @@ mod tests {
         let mut bom = vec![0xEF, 0xBB, 0xBF];
         bom.extend_from_slice(br#"{"hook_event_name":"Stop"}"#);
         assert!(prepare(&bom, &args, &|_| None, "/").is_some());
+    }
+
+    #[test]
+    fn hermes_commentary_passes_through_with_its_platform() {
+        let raw = r#"{"hook_event_name":"Commentary","session_id":"s1","message":"Let me check the build log first.","platform":"desktop"}"#;
+        let (v, ev) = run(raw, "hermes", "");
+        assert_eq!(ev.name, "Commentary");
+        assert_eq!(v["hook_event_name"], "Commentary");
+        assert_eq!(v["coucou_agent"], "hermes");
+        assert_eq!(v["message"], "Let me check the build log first.");
+        assert_eq!(v["platform"], "desktop");
+        assert_eq!(v["session_id"], "s1");
+    }
+
+    #[test]
+    fn a_hermes_task_list_is_the_one_tool_result_that_goes_on() {
+        let result = serde_json::json!({
+            "hook_event_name": "PostToolUse", "session_id": "s1", "tool_name": "todo_list",
+            "tool_response": { "todos": [
+                { "id": "1", "content": "Write the tests", "status": "in_progress", "secret": "x" },
+                { "id": 2, "content": "c".repeat(500), "status": "pending" },
+            ], "summary": { "total": 2 } },
+        });
+        let (v, _) = run(&result.to_string(), "hermes", "");
+        let todos = v["tool_response"]["todos"].as_array().unwrap();
+        assert_eq!(todos.len(), 2);
+        assert_eq!(todos[0], serde_json::json!({ "id": "1", "content": "Write the tests", "status": "in_progress" }));
+        assert_eq!(todos[1]["id"], "2");
+        assert_eq!(todos[1]["content"].as_str().unwrap().chars().count(), MAX_TODO_CONTENT);
+        // Nothing but the list: no summary, no extra key.
+        assert_eq!(v["tool_response"].as_object().unwrap().len(), 1);
+
+        // At most MAX_TODOS items.
+        let many: Vec<_> = (0..60).map(|i| serde_json::json!({ "id": i.to_string(), "content": "x", "status": "pending" })).collect();
+        let big = serde_json::json!({ "hook_event_name": "PostToolUse", "tool_name": "todo_list", "tool_response": { "todos": many } });
+        let (v, _) = run(&big.to_string(), "hermes", "");
+        assert_eq!(v["tool_response"]["todos"].as_array().unwrap().len(), MAX_TODOS);
+    }
+
+    #[test]
+    fn no_other_tool_result_is_forwarded() {
+        let list = r#"{"hook_event_name":"PostToolUse","tool_name":"todo_list","tool_response":{"todos":[{"id":"1","content":"a","status":"pending"}]}}"#;
+        // Another agent's, a Claude Code one with no tag, and a Hermes list read as text.
+        for agent in ["codex", ""] {
+            let (v, _) = run(list, agent, "");
+            assert!(v.get("tool_response").is_none(), "{agent}");
+        }
+        for raw in [
+            r#"{"hook_event_name":"PostToolUse","tool_name":"terminal","tool_response":{"todos":[{"id":"1","content":"a","status":"pending"}]}}"#,
+            r#"{"hook_event_name":"PostToolUse","tool_name":"read_file","tool_response":"secret file text"}"#,
+            r#"{"hook_event_name":"PostToolUse","tool_name":"todo_list","tool_response":"not a list"}"#,
+            r#"{"hook_event_name":"PostToolUse","tool_name":"todo_list"}"#,
+            r#"{"hook_event_name":"PreToolUse","tool_name":"todo_list","tool_response":{"todos":[]}}"#,
+        ] {
+            let (v, _) = run(raw, "hermes", "");
+            assert!(v.get("tool_response").is_none(), "{raw}");
+        }
     }
 
     #[test]
