@@ -180,9 +180,18 @@ export function isHookPill(id: string): boolean {
   return pillDefinition(id)?.connect.kind === "hooks";
 }
 
-/** Workspace tools that can be the main pill. */
+/**
+ * Agents that can be the main pill too, next to the workspace tools: the ones
+ * somebody works in all day, as others do in an editor. Hermes runs on its own
+ * (terminal, desktop app, messaging gateway), with no editor to stand for it.
+ */
+const MAIN_AGENTS: ReadonlySet<string> = new Set(["agent_hermes"]);
+
+/** What can be the main pill: the workspace tools, then the agents above. */
 export function mainPillChoices(os: HostOs = HOST_OS): PillDefinition[] {
-  return availablePills(os).filter((p) => p.category === "workspace" && p.support !== "soon");
+  return availablePills(os).filter(
+    (p) => (p.category === "workspace" || MAIN_AGENTS.has(p.id)) && p.support !== "soon",
+  );
 }
 
 /** PillDefinition.sessionSubtitle — next to the name in a live session's card. */

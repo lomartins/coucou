@@ -152,11 +152,24 @@ test("no chat provider that works here says Coming soon", () => {
   assert.equal(pillDefinition("ai_google").connect.key, "google-api-key");
 });
 
-test("the main pill is a workspace tool that works here", () => {
+test("the main pill is a workspace tool that works here, or Hermes", () => {
   assert.deepEqual(mainPillChoices("linux").map((p) => p.id), [
-    "integration_claude", "agent_cursor", "agent_antigravity", "agent_codex",
+    "integration_claude", "agent_cursor", "agent_antigravity", "agent_codex", "agent_hermes",
   ]);
   assert.equal(DEFAULT_MAIN_PILL, "integration_claude");
+});
+
+test("Hermes as the main pill gives its slot back and stays when its session ends", () => {
+  const before = { mainPill: "integration_claude", activeIntegrations: ["integration_spotify", "agent_hermes"] };
+  const next = chooseMainPill(before, "agent_hermes", "linux");
+  assert.deepEqual(next, { mainPill: "agent_hermes", activeIntegrations: ["integration_spotify"] });
+  // The setting survives a restart, and Hermes cannot be switched off as a declared pill.
+  assert.deepEqual(sanitizeDeclared(next, "linux"), next);
+  assert.equal(toggleDeclared(next, "agent_hermes", "linux"), null);
+  assert.deepEqual(orderPills([{ id: "integration_spotify" }, { id: "agent_hermes" }], "agent_hermes").map((t) => t.id),
+    ["agent_hermes", "integration_spotify"]);
+  // An agent nobody lives in stays out of the choices.
+  assert.equal(chooseMainPill(before, "agent_gemini", "linux"), null);
 });
 
 test("hook-driven pills are the workspace tools and the agents with hooks", () => {
