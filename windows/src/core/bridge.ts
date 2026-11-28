@@ -32,6 +32,10 @@ export interface BootInfo {
   hookPath: string;
   /** False where the OS has no global cursor (Wayland): see Island.followPageCursor. */
   cursorPoll: boolean;
+  /** True where Rust feeds Mochi's eyes the pointer over the whole desktop (Hyprland): `look`. */
+  globalLook?: boolean;
+  /** `COUCOU_DIAG=1`: see Island.diag. */
+  diag?: boolean;
 }
 
 /** The phone link (src-tauri/src/phone_link): how it is, never its secrets. */
@@ -671,6 +675,7 @@ async function callOrThrow<T>(cmd: string, args?: Record<string, unknown>): Prom
 
 export type BridgeEvent =
   | { name: "cursor"; payload: { x: number; y: number } }
+  | { name: "look"; payload: { x: number; y: number } }
   | { name: "tray"; payload: string }
   | { name: "hook"; payload: Record<string, unknown> }
   | { name: "screen-changed"; payload: null };

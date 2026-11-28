@@ -352,6 +352,20 @@ pub fn cursor_physical() -> Option<(f64, f64)> {
 
 /// True while the left mouse button is held — the only signal we get that a
 /// drag might be in flight before it reaches the window.
+/// The cursor poll already carries the pointer to Mochi's eyes.
+pub fn global_look() -> bool {
+    false
+}
+
+/// `set_size` sizes a Win32 window.
+pub fn size_layer(_win: &WebviewWindow, _width: f64, _height: f64) {}
+
+/// WebView2 already draws at the display's rate.
+pub fn follow_display_refresh(_win: &WebviewWindow) {}
+
+/// Linux on Hyprland only (platform/linux.rs).
+pub fn spawn_look_feed(_app: AppHandle) {}
+
 pub fn left_button_down() -> bool {
     unsafe { (GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000) != 0 }
 }

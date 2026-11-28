@@ -79,6 +79,12 @@ pub struct BootInfo {
     /// False where the OS has no global cursor (Wayland): the page then reports
     /// the cursor from its own mouse events.
     cursor_poll: bool,
+    /// True where Mochi's eyes are fed the pointer over the whole desktop
+    /// without a cursor poll (Hyprland): the `look` events.
+    global_look: bool,
+    /// `COUCOU_DIAG=1`: the island writes its frame rate and where Mochi
+    /// looks to the log, to check a desktop where it stutters or stares.
+    diag: bool,
 }
 
 #[tauri::command]
@@ -95,6 +101,8 @@ fn boot(app: AppHandle, shared: State<Shared>) -> BootInfo {
         version: env!("CARGO_PKG_VERSION").to_string(),
         hook_path: settings::hook_exe_path().to_string_lossy().to_string(),
         cursor_poll: platform::CURSOR_POLL,
+        global_look: platform::global_look(),
+        diag: std::env::var("COUCOU_DIAG").is_ok_and(|v| v == "1"),
     }
 }
 
@@ -1128,6 +1136,11 @@ pub fn run() {
             }
             gate.set_active(true);
             island::spawn_cursor_poll(handle.clone(), gate.clone());
+            platform::spawn_look_feed(handle.clone());
+            // Every window that animates: the island, Mochi on the desktop, the pill.
+            for win in handle.webview_windows().values() {
+                platform::follow_display_refresh(win);
+            }
 
             log::line(format!("--- Coucou {} started ---", env!("CARGO_PKG_VERSION")));
             hooks::ensure_hook_exe(&handle);

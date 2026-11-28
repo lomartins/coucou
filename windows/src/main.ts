@@ -59,10 +59,13 @@ async function main() {
   island.applySettings();
   State.loadIntegrationTasks();
   if (boot && !boot.cursorPoll) island.followPageCursor();
+  if (boot?.diag) island.diag = true;
   await island.desktop.init();
 
   await onEvent<{ x: number; y: number }>("cursor", ({ x, y }) => island.onCursor(x, y));
   await onEvent<boolean>("pointer-inside", (inside) => island.setPointerInside(inside));
+  // Hyprland: the pointer wherever it is, for the eyes only (platform/linux.rs).
+  await onEvent<{ x: number; y: number }>("look", ({ x, y }) => island.onLook(x, y));
   await onEvent<null>("closed-hover", () => island.wakeFromClosed());
 
   /** Pause has to reach Rust too, or the pollers keep calling out. */

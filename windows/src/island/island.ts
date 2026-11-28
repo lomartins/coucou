@@ -45,6 +45,12 @@ const CLAUDE_DESKTOP_ID = "agent_claude-desktop";
 const BOT_SIDE = 24;
 /** Same margin as the Rust hit test (src-tauri/src/island.rs). */
 const HIT_MARGIN = 14;
+/** After the pointer last moved, how long the closed island keeps drawing: Mochi's head settling on it. */
+const LOOK_SETTLE_MS = 700;
+/** After a resize, how long WebKit's own (wrong) enter and leave are left to pass before the pointer is placed again. */
+const RESIZE_SETTLE_MS = 60;
+/** A leave heard longer than this before a resize was a real one: the pointer is not put back. */
+const RESIZE_LEAVE_MS = 150;
 
 /** The views with a text field: the island takes the keyboard while one is on. */
 const TYPING_VIEWS: ReadonlySet<IslandViewName> = new Set(["prompt", "launch"]);
@@ -409,6 +415,7 @@ export class Island {
     this.fsm.homeToPetitDelay = State.settings.autoCloseInterval;
     this.fsm.openOnHover = State.settings.openOnHover;
     this.fsm.onTransition = (from, to) => {
+      this.diagEvent(`fsm ${from} -> ${to}`);
       // The greeting is over, however it ended: back to his desktop spot.
       if (from === "coucou" && to !== "coucou") this.desktop.launch();
       switch (to) {
@@ -927,10 +934,17 @@ export class Island {
         this.collapseTimer = null;
         if (State.mode !== "hidden") return;
         this.collapsed = true;
+        // Rust parks the pointer watch with the window folded: its last word
+        // ("outside", the pointer having left before the fold) says nothing
+        // of a pointer that comes back, and would have onCursor throw away
+        // the very moves that wake the island.
+        this.pointerInside = null;
+        this.diagEvent("window collapsed");
         this.sendCollapsedSize(true);
       }, 420);
     } else if (this.collapsed) {
       // Grow the window back before the island animates open.
+      this.diagEvent("window grown");
       this.collapsed = false;
       this.collapsedTo = { w: 0, h: 0 };
       void Bridge.setCollapsed(false);
@@ -952,7 +966,8 @@ export class Island {
     this.closedLife = window.setTimeout(() => {
       this.closedLife = null;
       if (State.mode !== "hidden" || State.paused) return this.scheduleClosedLife();
-      if (Math.random() < 0.55) {
+      // His eyes on the pointer (Hyprland), he has no glance of his own to give.
+      if (this.look || Math.random() < 0.55) {
         this.engine.blink();
       } else {
         this.closedLook = { x: (Math.random() * 2 - 1) * 0.8, y: (Math.random() * 2 - 1) * 0.3 };
@@ -1023,12 +1038,31 @@ export class Island {
     // pointer coming onto it is all there is to hear, and it wakes the island.
     const wake = () => {
       Sound.resume();
+      this.diagEvent(`wake mode=${State.mode} fsm=${this.fsm.state}`);
       if (State.mode === "hidden") this.fsm.mouseEntered();
     };
     this.wakeStrip.addEventListener("mouseenter", wake);
-    this.root.addEventListener("mouseover", () => {
+    this.root.addEventListener("mouseover", (e) => {
+      this.diagEvent(`mouseover ${Math.round(e.clientX)},${Math.round(e.clientY)} collapsed=${this.collapsed}`);
       if (this.collapsed) wake();
     });
+    // WebKitGTK on a layer surface does not always say the pointer left
+    // (see setPointerInside), and then has no `mouseover` to send when it
+    // comes back: the closed island stayed shut under the pointer, and under
+    // a click. Folded, the window is the closed island and nothing else, so
+    // the pointer moving or pressing anywhere in it is the pointer on it.
+    for (const type of ["mousemove", "mousedown"] as const) {
+      window.addEventListener(type, () => {
+        if (this.collapsed && State.mode === "hidden") wake();
+      }, true);
+    }
+    window.addEventListener("mousedown", (e) => {
+      const el = e.target as HTMLElement | null;
+      this.diagEvent(`mousedown ${Math.round(e.clientX)},${Math.round(e.clientY)} on ${el?.id || el?.className || el?.tagName}`);
+    }, true);
+    for (const type of ["mouseenter", "mouseleave", "mouseout"] as const) {
+      document.documentElement.addEventListener(type, () => this.diagEvent(`page ${type}`));
+    }
 
     this.islandEl.addEventListener("mousedown", (e) => {
       Sound.resume();
@@ -1109,9 +1143,52 @@ export class Island {
    * reported as a cursor far away, which is what the poll would have said.
    */
   followPageCursor() {
-    window.addEventListener("mousemove", (e) => this.onCursor(e.clientX, e.clientY));
+    let lastMove = 0;
+    // The last place the pointer was heard, the window's width then, and when
+    // the page was last told it left (-1: it has not).
+    let heard: { x: number; y: number; w: number } | null = null;
+    let leftAt = -1;
+    // Where the pointer was heard last before the window changed size, until it really moves.
+    let stale: { x: number; y: number } | null = null;
+    window.addEventListener("mousemove", (e) => {
+      if (this.diag && e.timeStamp - lastMove > 1000) {
+        this.diagEvent(`mousemove ${Math.round(e.clientX)},${Math.round(e.clientY)} inside=${this.pointerInside}`);
+      }
+      lastMove = e.timeStamp;
+      // WebKit replaying the place the pointer had before the window changed
+      // size (below): not a move, and not where the pointer is.
+      if (stale && e.clientX === stale.x && e.clientY === stale.y) return;
+      stale = null;
+      heard = { x: e.clientX, y: e.clientY, w: window.innerWidth };
+      leftAt = -1;
+      this.onCursor(e.clientX, e.clientY);
+    });
     window.addEventListener("mouseout", (e) => {
-      if (e.relatedTarget == null) this.onCursor(-10_000, -10_000);
+      if (e.relatedTarget != null) return;
+      if (leftAt < 0) leftAt = performance.now();
+      this.onCursor(-10_000, -10_000);
+    });
+    // The window growing or shrinking under a pointer at rest: no `mousemove`
+    // comes, WebKit says the pointer left and came back, and gives the place
+    // it had in the window of the old size — 40 px from the left of the
+    // closed island is off the open one, 320 px further right. So the island
+    // woke under the pointer and then took it for gone: no open on hover, and
+    // it folded again with the pointer still on it. The window is anchored by
+    // the middle of its top edge, so the pointer's place in the new one is
+    // known: the old place, moved by half of what the width changed.
+    window.addEventListener("resize", () => {
+      const before = heard;
+      const gone = leftAt >= 0 && performance.now() - leftAt > RESIZE_LEAVE_MS;
+      if (before && before.w !== window.innerWidth) stale = { x: before.x, y: before.y };
+      window.setTimeout(() => {
+        const w = window.innerWidth;
+        if (!before || gone) return;
+        const at = { x: before.x + (w - before.w) / 2, y: before.y };
+        this.diagEvent(`pointer after resize ${Math.round(at.x)},${Math.round(at.y)}`);
+        heard = { x: at.x, y: at.y, w };
+        leftAt = -1;
+        this.onCursor(at.x, at.y);
+      }, RESIZE_SETTLE_MS);
     });
   }
 
@@ -1122,7 +1199,34 @@ export class Island {
   private pointerInside: boolean | null = null;
 
   setPointerInside(inside: boolean) {
+    this.diagEvent(`pointer-inside ${inside}`);
     this.pointerInside = inside;
+  }
+
+  /**
+   * Where the pointer is on the desktop, for Mochi's eyes only: measured from
+   * the middle of the window's top edge, the one point that stays put while the
+   * window grows and shrinks. Null where nobody tells us (everywhere but
+   * Hyprland), and the eyes then make do with the cursor over the island.
+   */
+  private look: { x: number; y: number } | null = null;
+
+  /** Hyprland's pointer (Rust's `look`): the eyes follow it over the whole desktop. */
+  onLook(x: number, y: number) {
+    this.look = { x, y };
+    this.diagLooks += 1;
+    if (State.mode === "hidden") {
+      // Closed, only Mochi has eyes to move: the clock and the others sleep on.
+      if (closedIsland(State.settings.closedIsland) !== "mochi") return;
+      this.closedAwakeUntil = performance.now() + LOOK_SETTLE_MS;
+    }
+    this.ensureRunning();
+  }
+
+  /** The pointer the eyes follow, in window coordinates. */
+  private lookPoint(): { x: number; y: number } | null {
+    if (!this.look) return null;
+    return { x: this.look.x + window.innerWidth / 2, y: this.look.y };
   }
 
   /** Cursor in window-logical coordinates. */
@@ -1153,6 +1257,10 @@ export class Island {
     // the pointer as still outside.
     const wasIn = this.wasInIsland;
     this.wasInIsland = inIsland;
+    if (inIsland !== wasIn) {
+      this.diagEvent(`cursor ${Math.round(x)},${Math.round(y)} ${inIsland ? "on" : "off"} the island ` +
+        `(${Math.round(rect.x)}..${Math.round(rect.x + rect.w)}) fsm=${this.fsm.state}`);
+    }
     if (inIsland && !wasIn) {
       if (this.fsm.state === "coucou") this.greeting.hover();
       this.fsm.mouseEntered();
@@ -1249,7 +1357,49 @@ export class Island {
     requestAnimationFrame(this.frame);
   }
 
+  /**
+   * `COUCOU_DIAG=1`: every two seconds, one log line with the rate of the
+   * frames drawn, the longest of them, and where the pointer is and Mochi
+   * looks. A loop that sleeps writes nothing.
+   */
+  diag = false;
+  private diagN = 0;
+  private diagDrawn = 0;
+  private diagWorst = 0;
+  private diagSince = 0;
+  private diagLooks = 0;
+
+  /** `COUCOU_DIAG=1`: one log line for something that happened to the island. */
+  private diagEvent(what: string) {
+    if (this.diag) void Bridge.log(`diag ${what} win=${window.innerWidth}x${window.innerHeight}`);
+  }
+
+  private diagFrame(nowMs: number, gapMs: number) {
+    // A gap longer than a few frames is the loop asleep, not a slow frame.
+    if (gapMs > 0 && gapMs < 100) {
+      this.diagN += 1;
+      this.diagDrawn += gapMs;
+      this.diagWorst = Math.max(this.diagWorst, gapMs);
+    }
+    if (nowMs - this.diagSince < 2000) return;
+    if (this.diagN > 0) {
+      const at = this.look ? `${Math.round(this.look.x)},${Math.round(this.look.y)}` : "none";
+      void Bridge.log(
+        `diag fps=${((this.diagN * 1000) / this.diagDrawn).toFixed(1)} frames=${this.diagN} ` +
+        `worst=${this.diagWorst.toFixed(1)}ms mode=${State.mode}/${State.view} ` +
+        `win=${window.innerWidth}x${window.innerHeight} dpr=${window.devicePixelRatio} pointer=${at} ` +
+        `looks=${this.diagLooks} eyes=${this.engine.lookX.toFixed(2)},${this.engine.lookY.toFixed(2)}`,
+      );
+    }
+    this.diagN = 0;
+    this.diagDrawn = 0;
+    this.diagWorst = 0;
+    this.diagSince = nowMs;
+    this.diagLooks = 0;
+  }
+
   private frame = (nowMs: number) => {
+    if (this.diag) this.diagFrame(nowMs, nowMs - this.lastFrame);
     const dt = Math.min(0.05, (nowMs - this.lastFrame) / 1000);
     this.lastFrame = nowMs;
 
@@ -1439,14 +1589,20 @@ export class Island {
 
   /** BotCanvasView.lookX / lookY — tanh of the distance to the bot. */
   private lookX(): number {
-    // In the closed island the cursor isn't followed: he looks around by himself.
-    if (State.mode === "hidden") return this.closedLook.x;
     const rect = this.islandRect();
     const botScreenX = rect.x + this.botCx.value;
+    // Told where the pointer is on the desktop (Hyprland), he follows it
+    // wherever it goes, closed island included, as on the Mac.
+    const seen = this.lookPoint();
+    if (seen) return Math.tanh((seen.x - botScreenX) / 260);
+    // In the closed island the cursor isn't followed: he looks around by himself.
+    if (State.mode === "hidden") return this.closedLook.x;
     return Math.tanh((State.mouse.x - botScreenX) / 260);
   }
 
   private lookY(): number {
+    const seen = this.lookPoint();
+    if (seen) return -Math.tanh((seen.y - (this.islandRect().y + this.botCy.value)) / 200);
     if (State.mode === "hidden") return this.closedLook.y;
     return -Math.tanh((State.mouse.y - this.botCy.value) / 200);
   }
