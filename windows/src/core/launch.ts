@@ -9,6 +9,7 @@
 
 import type { AgentTask } from "./state";
 import { HOST_OS } from "./pills";
+import { t } from "../i18n/i18n";
 
 export const MAX_PROJECTS = 10;
 
@@ -106,6 +107,31 @@ export class Launcher {
     this.folder = normalizeFolder(folder);
     write(FOLDER_KEY, this.folder);
   }
+}
+
+/** The agent a new session starts: the main pill's own tool, Claude Code for any other main pill. */
+export type LaunchAgent = "claude" | "hermes";
+
+export function launchAgent(mainPillId: string): LaunchAgent {
+  return mainPillId === "agent_hermes" ? "hermes" : "claude";
+}
+
+/**
+ * What the launch card and its tab say, for `agent`. Each literal is the
+ * argument of its own t(), which is how the i18n test finds the keys.
+ */
+export function launchTexts(agent: LaunchAgent): { title: string; ask: string; hint: string } {
+  return agent === "hermes"
+    ? {
+        title: t("New Hermes session"),
+        ask: t("What should Hermes do?"),
+        hint: t("Opens your terminal in the project, with Hermes and your words."),
+      }
+    : {
+        title: t("New Claude Code session"),
+        ask: t("What should Claude do?"),
+        hint: t("Opens your terminal in the project, with Claude Code and your words."),
+      };
 }
 
 /** The one launcher of this window. */

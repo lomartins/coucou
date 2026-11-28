@@ -1576,6 +1576,21 @@
       "ko": "네트워크 오류: {error}",
       "ja": "ネットワークエラー：{error}"
     },
+    "New Hermes session": {
+      "zh-Hans": "新的 Hermes 会话",
+      "hi": "नया Hermes सत्र",
+      "es": "Nueva sesión de Hermes",
+      "ar": "جلسة Hermes جديدة",
+      "fr": "Nouvelle session Hermes",
+      "bn": "নতুন Hermes সেশন",
+      "pt-BR": "Nova sessão do Hermes",
+      "ru": "Новая сессия Hermes",
+      "id": "Sesi Hermes baru",
+      "de": "Neue Hermes-Sitzung",
+      "tr": "Yeni Hermes oturumu",
+      "ko": "새 Hermes 세션",
+      "ja": "新しい Hermes セッション"
+    },
     "Next or previous pill": {
       "zh-Hans": "下一个或上一个标签",
       "hi": "अगला या पिछला टैब",
@@ -2025,6 +2040,21 @@
       "tr": "OpenAI uyumlu sunucu",
       "ko": "OpenAI 호환 서버",
       "ja": "OpenAI 互換サーバー"
+    },
+    "Opens your terminal in the project, with Hermes and your words.": {
+      "zh-Hans": "在项目中打开终端，启动 Hermes 并带上你的话。",
+      "hi": "प्रोजेक्ट में आपका टर्मिनल खोलता है, Hermes और आपके शब्दों के साथ।",
+      "es": "Abre tu terminal en el proyecto, con Hermes y tus palabras.",
+      "ar": "يفتح الطرفية في المشروع مع Hermes وكلماتك.",
+      "fr": "Ouvre ton terminal dans le projet, avec Hermes et tes mots.",
+      "bn": "প্রজেক্টে আপনার টার্মিনাল খোলে, Hermes আর আপনার কথা নিয়ে।",
+      "pt-BR": "Abre seu terminal no projeto, com o Hermes e suas palavras.",
+      "ru": "Откроет терминал в проекте с Hermes и вашими словами.",
+      "id": "Membuka terminal di proyek, dengan Hermes dan kata-katamu.",
+      "de": "Öffnet dein Terminal im Projekt, mit Hermes und deinen Worten.",
+      "tr": "Terminalini projede açar, Hermes ve senin sözlerinle.",
+      "ko": "프로젝트에서 터미널을 열고 Hermes에 내 말을 전합니다.",
+      "ja": "プロジェクトでターミナルを開き、Hermes にあなたの言葉を渡します。"
     },
     "Outlook is closed: nothing is sorted until it is open.": {
       "zh-Hans": "Outlook 已关闭：打开之前不会整理任何邮件。",
@@ -3285,6 +3315,21 @@
       "tr": "Çarşamba",
       "ko": "수요일",
       "ja": "水曜日"
+    },
+    "What should Hermes do?": {
+      "zh-Hans": "要 Hermes 做什么？",
+      "hi": "Hermes क्या करे?",
+      "es": "¿Qué debe hacer Hermes?",
+      "ar": "ماذا يفعل Hermes؟",
+      "fr": "Que doit faire Hermes ?",
+      "bn": "Hermes কী করবে?",
+      "pt-BR": "O que o Hermes deve fazer?",
+      "ru": "Что сделать Hermes?",
+      "id": "Apa yang harus dilakukan Hermes?",
+      "de": "Was soll Hermes tun?",
+      "tr": "Hermes ne yapsın?",
+      "ko": "Hermes가 무엇을 할까요?",
+      "ja": "Hermes に何をしてもらいますか？"
     },
     "Work from any app. Click a shortcut to change it, then press the new keys — Esc cancels, Backspace removes it.": {
       "zh-Hans": "在任何应用中都可使用。点击某个快捷键即可修改，然后按下新的按键 — Esc 取消，Backspace 删除。",

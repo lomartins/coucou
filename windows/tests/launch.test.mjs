@@ -19,7 +19,7 @@ globalThis.localStorage = {
 
 const {
   DROP_LIST, DROP_TEXT_RIGHT_WITH_LIST, Launch, Launcher, MAX_PROJECTS, dropTargetAt, dropTargets, dropTargetsLayout,
-  isRootOrHome, normalizeFolder, projectName, rememberProject,
+  isRootOrHome, launchAgent, launchTexts, normalizeFolder, projectName, rememberProject,
 } = await import("../src/core/launch.ts");
 const { buildLaunch } = await import("../src/views/launch.ts");
 const { buildSessionDropList } = await import("../src/views/session-drop.ts");
@@ -214,6 +214,35 @@ test("the project menu lists the projects, then Choose a folder…", async () =>
   await flush();
   assert.deepEqual(sent("pick_folder"), [{ start: "/srv/api" }]);
   assert.equal(Launch.folder, "/srv/api");
+});
+
+// ── Hermes as the main pill ───────────────────────────────────────────────────
+
+test("the main pill picks the agent a new session starts: Hermes for Hermes, Claude Code for any other", () => {
+  assert.equal(launchAgent("agent_hermes"), "hermes");
+  for (const id of ["integration_claude", "integration_cursor", "agent_codex", "", "nope"]) assert.equal(launchAgent(id), "claude", id);
+  assert.equal(launchTexts("claude").title, "New Claude Code session");
+  assert.equal(launchTexts("hermes").title, "New Hermes session");
+});
+
+test("with Hermes as the main pill the card says Hermes and asks Rust for it", async () => {
+  const saved = State.settings.mainPill;
+  State.settings.mainPill = "agent_hermes";
+  try {
+    Launch.projects = ["/srv/site"];
+    Launch.folder = "/srv/site";
+    answers.launch_session = true;
+    const { $ } = card();
+    assert.equal($(".launch-title").textContent, "New Hermes session");
+    assert.equal($(".chat-input").attributes.get("placeholder"), "What should Hermes do?");
+    assert.equal($(".launch-hint").textContent, "Opens your terminal in the project, with Hermes and your words.");
+    $(".chat-input").value = "add tests";
+    $(".launch-send").fire("click");
+    await flush();
+    assert.deepEqual(sent("launch_session"), [{ folder: "/srv/site", prompt: "add tests", agent: "hermes" }]);
+  } finally {
+    State.settings.mainPill = saved;
+  }
 });
 
 // ── Drop on a session ─────────────────────────────────────────────────────────

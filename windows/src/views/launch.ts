@@ -1,4 +1,4 @@
-// The island's "New Claude Code session" card — port of LaunchView in
+// The island's "New Claude Code session" (or Hermes) card — port of LaunchView in
 // SessionLauncher.swift: Mochi on the left, the project, what Claude should do.
 // Rust opens the terminal (src-tauri/src/launch.rs); the session then shows in
 // the island through the hooks like any other.
@@ -10,15 +10,15 @@
 import { h, svg, clear } from "./dom";
 import { ICONS } from "./icons";
 import { Bridge } from "../core/bridge";
-import { Launch, projectName } from "../core/launch";
+import { Launch, launchAgent, launchTexts, projectName } from "../core/launch";
 import { Sound } from "../core/sound";
 import { State } from "../core/state";
 import { washRGBA } from "../core/layout";
 import type { ViewActions, ViewHost } from "./views";
-import { t, tl } from "../i18n/i18n";
+import { t } from "../i18n/i18n";
 
 export function buildLaunch(actions: ViewActions): ViewHost {
-  const title = h("div", { class: "launch-title", text: tl("New Claude Code session") });
+  const title = h("div", { class: "launch-title" });
   const projectLabel = h("span", { class: "launch-project-name" });
   const projectBtn = h(
     "button",
@@ -30,7 +30,7 @@ export function buildLaunch(actions: ViewActions): ViewHost {
   const input = h("input", {
     type: "text",
     class: "chat-input",
-    placeholder: t("What should Claude do?"),
+    placeholder: "",
     spellcheck: "false",
   }) as HTMLInputElement;
   const send = h("button", { class: "send-btn launch-send" }, svg(ICONS.arrowUp, 11)) as HTMLButtonElement;
@@ -107,7 +107,7 @@ export function buildLaunch(actions: ViewActions): ViewHost {
       return;
     }
     busy = true;
-    const ok = await Bridge.launchSession(folder, input.value);
+    const ok = await Bridge.launchSession(folder, input.value, launchAgent(State.mainPillId));
     busy = false;
     if (!ok) {
       failed = true;
@@ -138,11 +138,15 @@ export function buildLaunch(actions: ViewActions): ViewHost {
 
   function sync() {
     const folder = Launch.folder;
+    // The main pill picks the agent (Hermes when it is the main pill); read on each sync, so a change in Settings shows at once.
+    const texts = launchTexts(launchAgent(State.mainPillId));
+    title.textContent = texts.title;
+    input.setAttribute("placeholder", texts.ask);
     projectLabel.textContent = folder ? projectName(folder) : t("Choose a project");
     projectBtn.title = folder ?? "";
     projectBtn.classList.toggle("open", menuOpen);
     send.disabled = folder == null;
-    hint.textContent = failed ? t("Couldn't open the terminal in this folder.") : t("Opens your terminal in the project, with Claude Code and your words.");
+    hint.textContent = failed ? t("Couldn't open the terminal in this folder.") : texts.hint;
     hint.classList.toggle("is-failed", failed);
   }
 
