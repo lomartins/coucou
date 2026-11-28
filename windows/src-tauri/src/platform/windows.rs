@@ -710,6 +710,16 @@ pub fn open_hermes_desktop(_session: Option<&str>) -> bool {
     false
 }
 
+/// Not built here yet, like the function above.
+pub fn new_hermes_session() -> bool {
+    false
+}
+
+/// Not built here yet: no keystroke is ever sent for the Hermes app on Windows.
+pub fn paste_in_hermes() -> bool {
+    false
+}
+
 fn open_claude_with(
     focus: impl FnOnce() -> bool,
     squirrel: impl FnOnce() -> bool,

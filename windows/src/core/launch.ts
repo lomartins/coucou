@@ -136,7 +136,7 @@ export function launchTexts(agent: LaunchAgent): { title: string; ask: string; h
       return {
         title: t("New Hermes session"),
         ask: t("What should Hermes do?"),
-        hint: t("Opens the Hermes app. Your words are copied: paste them there."),
+        hint: t("Opens a new session in the Hermes app, with your words ready to send."),
       };
     case "hermes":
       return {

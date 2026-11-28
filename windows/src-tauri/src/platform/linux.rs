@@ -518,7 +518,34 @@ fn spawn_detached(program: &Path, args: &[String]) -> bool {
 ///
 /// True when the app was brought forward or started.
 pub fn open_hermes_desktop(session: Option<&str>) -> bool {
-    let link = session.and_then(hermes_link);
+    show_hermes(session.and_then(hermes_link))
+}
+
+/// The link of the app's new session. Its new-session page is the route "/", and its
+/// link reader refuses a link with no path: "?" (written %3F) is the one path that reads
+/// as "/" with nothing after it.
+const HERMES_NEW_SESSION: &str = "hermes://open/%3F";
+
+/// The Hermes desktop app on a new session: the running app goes to its new-session
+/// page and comes forward; one that was not running starts, on whatever it opens with.
+pub fn new_hermes_session() -> bool {
+    show_hermes(Some(HERMES_NEW_SESSION.to_string()))
+}
+
+/// Ctrl+V in the app's window: what is on the clipboard goes into its text field (a
+/// paste anywhere in that window lands there). Hyprland only, where the compositor
+/// sends the keys to that one window whatever has the focus, so they can never land in
+/// another. Elsewhere nothing is sent (a keystroke for "the app in front" could), and
+/// the answer is false: the clipboard is all there is.
+pub fn paste_in_hermes() -> bool {
+    if !hypr::available() {
+        return false;
+    }
+    let clients = hypr::clients();
+    pick_hermes_window(&clients).is_some_and(|w| hypr::send_paste(&w.address))
+}
+
+fn show_hermes(link: Option<String>) -> bool {
     let (done, what) = match find_hermes_app() {
         Some(app) => {
             let mut args = app.flags.clone();
@@ -726,6 +753,22 @@ pub(crate) mod hypr {
         pub title: String,
         /// The app id the window announced (`com.nousresearch.hermes`), empty when it sent none.
         pub class: String,
+    }
+
+    /// Ctrl+V sent to one window, by its address, whether or not it has the focus.
+    pub fn send_paste(address: &str) -> bool {
+        if !is_address(address) {
+            return false;
+        }
+        let said_ok = |req: String| {
+            request(&req).is_some_and(|a| {
+                let a = String::from_utf8_lossy(&a);
+                let a = a.trim();
+                a.is_empty() || a == "ok"
+            })
+        };
+        said_ok(format!("/eval hl.dispatch(hl.dsp.send_shortcut({{ mods = \"CTRL\", key = \"V\", window = \"address:{address}\" }}))"))
+            || said_ok(format!("/dispatch sendshortcut CTRL, V, address:{address}"))
     }
 
     pub fn clients() -> Vec<Client> {
@@ -1435,6 +1478,16 @@ mod tests {
         assert_eq!((list[0].address.as_str(), list[0].pid, list[0].title.as_str()), ("0x55aa", 11622, "nvim"));
         assert_eq!(list[0].class, "kitty");
         assert_eq!(list[1].class, "", "a window that sent no app id has an empty class");
+    }
+
+    #[test]
+    fn the_new_session_link_is_one_the_app_reads_as_its_first_page() {
+        // "hermes://open/" alone is refused by the app (no path); "%3F" is "?", which
+        // it reads as the route "/" with an empty query: its new-session page.
+        assert_eq!(HERMES_NEW_SESSION, "hermes://open/%3F");
+        // And it is not something a session id could ever produce.
+        assert_eq!(hermes_link("?"), None);
+        assert_eq!(hermes_link("%3F"), None);
     }
 
     fn args(v: &[&str]) -> Vec<String> {

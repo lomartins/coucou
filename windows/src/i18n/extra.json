@@ -7669,20 +7669,20 @@
       "ko": "Hermes 열기",
       "ja": "Hermes を開く"
     },
-    "Opens the Hermes app. Your words are copied: paste them there.": {
-      "zh-Hans": "打开 Hermes 应用。你的话已复制：请在那里粘贴。",
-      "hi": "Hermes ऐप खोलता है। आपके शब्द कॉपी हो गए हैं: उन्हें वहाँ चिपकाएँ।",
-      "es": "Abre la app de Hermes. Tus palabras están copiadas: pégalas allí.",
-      "ar": "يفتح تطبيق Hermes. نُسخت كلماتك: الصقها هناك.",
-      "fr": "Ouvre l'app Hermes. Tes mots sont copiés : colle-les là-bas.",
-      "bn": "Hermes অ্যাপ খোলে। আপনার কথা কপি হয়েছে: সেখানে পেস্ট করুন।",
-      "pt-BR": "Abre o app do Hermes. Suas palavras foram copiadas: cole-as lá.",
-      "ru": "Откроет приложение Hermes. Ваши слова скопированы: вставьте их там.",
-      "id": "Membuka aplikasi Hermes. Kata-katamu sudah disalin: tempel di sana.",
-      "de": "Öffnet die Hermes-App. Deine Worte sind kopiert: Füge sie dort ein.",
-      "tr": "Hermes uygulamasını açar. Sözlerin kopyalandı: oraya yapıştır.",
-      "ko": "Hermes 앱을 엽니다. 내 말이 복사되었어요. 거기에 붙여 넣으세요.",
-      "ja": "Hermes アプリを開きます。あなたの言葉はコピー済みです。そこに貼り付けてください。"
+    "Opens a new session in the Hermes app, with your words ready to send.": {
+      "zh-Hans": "在 Hermes 应用中打开新会话，你的话已填好，等你发送。",
+      "hi": "Hermes ऐप में नया सत्र खोलता है, आपके शब्द भेजने के लिए तैयार रहते हैं।",
+      "es": "Abre una sesión nueva en la app de Hermes, con tus palabras listas para enviar.",
+      "ar": "يفتح جلسة جديدة في تطبيق Hermes، وكلماتك جاهزة للإرسال.",
+      "fr": "Ouvre une nouvelle session dans l'app Hermes, avec tes mots prêts à envoyer.",
+      "bn": "Hermes অ্যাপে নতুন সেশন খোলে, আপনার কথা পাঠানোর জন্য প্রস্তুত থাকে।",
+      "pt-BR": "Abre uma sessão nova no app do Hermes, com suas palavras prontas para enviar.",
+      "ru": "Откроет новую сессию в приложении Hermes, ваши слова будут готовы к отправке.",
+      "id": "Membuka sesi baru di aplikasi Hermes, dengan kata-katamu siap dikirim.",
+      "de": "Öffnet eine neue Sitzung in der Hermes-App, mit deinen Worten bereit zum Senden.",
+      "tr": "Hermes uygulamasında yeni bir oturum açar; sözlerin gönderilmeye hazır olur.",
+      "ko": "Hermes 앱에서 새 세션을 열고, 내 말을 보낼 수 있게 준비해 둡니다.",
+      "ja": "Hermes アプリで新しいセッションを開き、あなたの言葉を送信できる状態にします。"
     },
     "Hermes sessions open in": {
       "zh-Hans": "Hermes 会话打开位置",

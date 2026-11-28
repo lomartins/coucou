@@ -406,15 +406,32 @@ pub fn launch_session(folder: String, prompt: String, agent: Option<String>) -> 
 /// What the webview sends as `agent` when a Hermes session should start in the Hermes app.
 const HERMES_DESKTOP: &str = "hermes-desktop";
 
-/// A new Hermes session in the desktop app: no terminal, no folder. The app has no way
-/// to receive a prompt or a folder from outside (its deep links only navigate), so the
-/// words go on the clipboard for the user to paste there, and the app comes forward.
+/// How long the Hermes app is given to show its new session before the words are pasted.
+/// It has the link a quarter of a second after it is asked (measured); a paste that came
+/// before the new session was up would land in the session it is leaving.
+const HERMES_APP_SETTLE: Duration = Duration::from_millis(900);
+
+/// A new Hermes session in the desktop app: no terminal, no folder. The app goes to its
+/// new-session page and comes forward. It has no way to receive a prompt or a folder
+/// from outside (its links only navigate), so the words are pasted: a Ctrl+V anywhere
+/// in its window lands in its text field. They are left unsent, for the model and the
+/// project to be chosen first, and stay on the clipboard in case the paste found no
+/// field. The keystroke goes to the app's window alone (see platform::paste_in_hermes);
+/// where that cannot be done, the words are only copied.
 fn hermes_in_app(prompt: &str) -> bool {
-    let words = prompt.trim();
-    if !words.is_empty() && !flow::paste::copy(words) {
+    let words = prompt.trim().to_string();
+    if !words.is_empty() && !flow::paste::copy(&words) {
         crate::log::line("launch: the words could not be copied for the Hermes app");
     }
-    platform::open_hermes_desktop(None)
+    let shown = platform::new_hermes_session();
+    if shown && !words.is_empty() {
+        std::thread::spawn(|| {
+            std::thread::sleep(HERMES_APP_SETTLE);
+            let pasted = platform::paste_in_hermes();
+            crate::log::line(if pasted { "launch: words pasted in the Hermes app" } else { "launch: words copied for the Hermes app" });
+        });
+    }
+    shown
 }
 
 /// The same launch, asked for by a paired phone (phone_link): Claude Code

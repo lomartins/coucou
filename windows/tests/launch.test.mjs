@@ -253,7 +253,7 @@ test("the main pill picks the agent a new session starts: Hermes for Hermes, Cla
   assert.equal(launchTexts("hermes").title, "New Hermes session");
   assert.equal(launchTexts("hermes-desktop").title, "New Hermes session");
   assert.equal(launchTexts("hermes-desktop").ask, "What should Hermes do?");
-  assert.equal(launchTexts("hermes-desktop").hint, "Opens the Hermes app. Your words are copied: paste them there.");
+  assert.equal(launchTexts("hermes-desktop").hint, "Opens a new session in the Hermes app, with your words ready to send.");
 });
 
 test("with Hermes as the main pill the card says Hermes and asks Rust for it", async () => {
@@ -287,7 +287,7 @@ test("with Hermes in its app the card hides the project, always sends, and sends
     const { view, did, $ } = card();
     assert.equal($(".launch-title").textContent, "New Hermes session");
     assert.equal($(".chat-input").attributes.get("placeholder"), "What should Hermes do?");
-    assert.equal($(".launch-hint").textContent, "Opens the Hermes app. Your words are copied: paste them there.");
+    assert.equal($(".launch-hint").textContent, "Opens a new session in the Hermes app, with your words ready to send.");
     assert.equal($(".launch-project").style.display, "none");
     assert.ok(!$(".launch-send").disabled);
 
