@@ -609,138 +609,233 @@ struct VoiceSnapshot {
 
 enum VoiceAnswer {
 
-    static func text(_ topic: VoiceTopic, _ s: VoiceSnapshot, french fr: Bool) -> String {
-        func t(_ f: String, _ e: String) -> String { fr ? f : e }
+    static func text(_ topic: VoiceTopic, _ s: VoiceSnapshot, lang: String) -> String {
+        func t(_ f: String, _ e: String, _ p: String) -> String { lang == "fr" ? f : lang == "pt-BR" ? p : e }
         if !s.configured {
-            return t("\(serviceName(topic)) n'est pas connecté dans les réglages de Coucou.",
-                     "\(serviceName(topic)) isn't connected in Coucou's settings.")
+            return t("\(serviceName(topic, lang: lang)) n'est pas connecté dans les réglages de Coucou.",
+                      "\(serviceName(topic, lang: lang)) isn't connected in Coucou's settings.",
+                      "\(serviceName(topic, lang: lang)) não está conectado nos ajustes do Coucou.")
         }
         switch topic {
         case .stripe:
-            guard let st = s.stripe else { return t("Je n'ai pas encore les données Stripe.", "I don't have Stripe data yet.") }
+            guard let st = s.stripe else { return t("Je n'ai pas encore les données Stripe.",
+                                                     "I don't have Stripe data yet.",
+                                                     "Ainda não tenho os dados do Stripe.") }
             var out: String
             if let today = st.today {
                 out = st.todayCount == 0
-                    ? t("Aucune vente aujourd'hui pour l'instant.", "No sales yet today.")
-                    : t("Aujourd'hui : \(today), \(st.todayCount) paiement\(st.todayCount > 1 ? "s" : "").",
-                        "Today: \(today) from \(st.todayCount) payment\(st.todayCount > 1 ? "s" : "").")
-                out += t(" Solde : \(st.balance).", " Balance: \(st.balance).")
+                    ? t("Aucune vente aujourd'hui pour l'instant.",
+                         "No sales yet today.",
+                         "Nenhuma venda hoje, por enquanto.")
+                    ? t("Aujourd'hui : \(today), \(st.todayCount) paiement\(st.todayCount > 1 ? "s" : "").",
+                        "Today: \(today) from \(st.todayCount) payment\(st.todayCount > 1 ? "s" : "").",
+                        "Hoje: \(today), \(st.todayCount) pagamento\(st.todayCount > 1 ? "s" : "").")
+                out += t(" Solde : \(st.balance).",
+                          " Balance: \(st.balance).",
+                          " Saldo: \(st.balance).")
             } else {
-                out = t("Ton solde Stripe est de \(st.balance).", "Your Stripe balance is \(st.balance).")
+                out = t("Ton solde Stripe est de \(st.balance).",
+                         "Your Stripe balance is \(st.balance).",
+                         "Seu saldo no Stripe é \(st.balance).")
                 if let p = st.last.first {
-                    out += t(" Dernier paiement : \(p.amount), il y a \(p.ago).", " Last payment: \(p.amount), \(p.ago) ago.")
+                    out += t(" Dernier paiement : \(p.amount), il y a \(p.ago).",
+                              " Last payment: \(p.amount), \(p.ago) ago.",
+                              " Último pagamento: \(p.amount), há \(p.ago).")
                 }
             }
             return out
 
         case .github:
-            guard let g = s.github else { return t("Je n'ai pas encore les données GitHub.", "I don't have GitHub data yet.") }
+            guard let g = s.github else { return t("Je n'ai pas encore les données GitHub.",
+                                                    "I don't have GitHub data yet.",
+                                                    "Ainda não tenho os dados do GitHub.") }
             var parts: [String] = []
             if let stars = g.stars {
-                let repos = g.repos.map { t(" sur \($0) repos", " across \($0) repos") } ?? ""
-                parts.append(t("Tu as \(stars) étoile\(stars > 1 ? "s" : "")\(repos).", "You have \(stars) star\(stars == 1 ? "" : "s")\(repos)."))
+                let repos = g.repos.map { t(" sur \($0) repos",
+                                             " across \($0) repos",
+                                             " em \($0) repos") } ?? ""
+                parts.append(t("Tu as \(stars) étoile\(stars > 1 ? "s" : "")\(repos).", "You have \(stars) star\(stars == 1 ? "" : "s")\(repos).", "Você tem \(stars) estrela\(stars > 1 ? "s" : "")\(repos)."))
             }
             if !g.myPRs.isEmpty {
                 let red = g.myPRs.filter { $0.ci == "failure" }.count
-                var p = t("\(g.myPRs.count) PR ouverte\(g.myPRs.count > 1 ? "s" : "")", "\(g.myPRs.count) open PR\(g.myPRs.count > 1 ? "s" : "")")
-                if red > 0 { p += t(", dont \(red) avec la CI en échec", ", \(red) with failing CI") }
+                var p = t("\(g.myPRs.count) PR ouverte\(g.myPRs.count > 1 ? "s" : "")", "\(g.myPRs.count) open PR\(g.myPRs.count > 1 ? "s" : "")", "\(g.myPRs.count) PR aberta\(g.myPRs.count > 1 ? "s" : "")")
+                if red > 0 { p += t(", dont \(red) avec la CI en échec",
+                                     ", \(red) with failing CI",
+                                     ", \(red) com a CI falhando") }
                 parts.append(p + ".")
             }
-            if g.toReview > 0 { parts.append(t("\(g.toReview) à relire.", "\(g.toReview) waiting for your review.")) }
-            if let repo = g.failingRepos.first { parts.append(t("La CI de \(repo) est rouge.", "CI is red on \(repo).")) }
-            return parts.isEmpty ? t("Rien de spécial sur GitHub.", "Nothing new on GitHub.") : parts.joined(separator: " ")
+            if g.toReview > 0 { parts.append(t("\(g.toReview) à relire.",
+                                                "\(g.toReview) waiting for your review.",
+                                                "\(g.toReview) esperando sua revisão.")) }
+            if let repo = g.failingRepos.first { parts.append(t("La CI de \(repo) est rouge.",
+                                                                 "CI is red on \(repo).",
+                                                                 "A CI de \(repo) está vermelha.")) }
+            return parts.isEmpty ? t("Rien de spécial sur GitHub.",
+                                      "Nothing new on GitHub.",
+                                      "Nada de novo no GitHub.") : parts.joined(separator: " ")
 
         case .vercel:
-            guard let d = s.deploys.first else { return t("Aucun déploiement Vercel récent.", "No recent Vercel deployment.") }
+            guard let d = s.deploys.first else { return t("Aucun déploiement Vercel récent.",
+                                                           "No recent Vercel deployment.",
+                                                           "Nenhum deploy recente no Vercel.") }
             let ok = d.state == "READY"
-            let state = ok ? t("est en ligne", "is live") : (d.state == "ERROR" ? t("a échoué", "failed")
-                     : d.state == "CANCELED" ? t("a été annulé", "was canceled") : t("est en cours", "is in progress"))
+            let state = ok ? t("est en ligne",
+                                "is live",
+                                "está no ar") : (d.state == "ERROR" ? t("a échoué",
+                                                                                     "failed",
+                                                                                     "falhou")
+                     : d.state == "CANCELED" ? t("a été annulé",
+                                                  "was canceled",
+                                                  "foi cancelado") : t("est en cours",
+                                                                                      "is in progress",
+                                                                                      "está em andamento"))
             var out = t("Le dernier déploiement de \(d.project) \(state), il y a \(d.ago).",
-                        "The last \(d.project) deployment \(state), \(d.ago) ago.")
+                         "The last \(d.project) deployment \(state), \(d.ago) ago.",
+                         "O último deploy de \(d.project) \(state), há \(d.ago).")
             if !ok, let ready = s.deploys.dropFirst().first(where: { $0.state == "READY" }) {
-                out += t(" Le précédent en ligne date de \(ready.ago).", " The previous live one is from \(ready.ago) ago.")
+                out += t(" Le précédent en ligne date de \(ready.ago).",
+                          " The previous live one is from \(ready.ago) ago.",
+                          " O anterior no ar é de \(ready.ago).")
             }
             return out
 
         case .resend:
-            if s.emails.isEmpty { return t("Aucun mail envoyé récemment avec Resend.", "No recent email sent with Resend.") }
+            if s.emails.isEmpty { return t("Aucun mail envoyé récemment avec Resend.",
+                                            "No recent email sent with Resend.",
+                                            "Nenhum e-mail enviado recentemente com Resend.") }
             let e = s.emails[0]
-            var out = s.emailsTotal.map { t("\($0) mails envoyés au total.", "\($0) emails sent in total.") } ?? ""
-            out += t(" Le dernier, « \(e.subject) » à \(e.to) : \(e.state).", " Last one, “\(e.subject)” to \(e.to): \(e.state).")
+            var out = s.emailsTotal.map { t("\($0) mails envoyés au total.",
+                                             "\($0) emails sent in total.",
+                                             "\($0) e-mails enviados no total.") } ?? ""
+            out += t(" Le dernier, « \(e.subject) » à \(e.to) : \(e.state).",
+                      " Last one, “\(e.subject)” to \(e.to): \(e.state).",
+                      " O último, « \(e.subject) » para \(e.to): \(e.state).")
             return out.trimmingCharacters(in: .whitespaces)
 
         case .n8n:
-            guard let r = s.runs.first else { return t("Aucune exécution n8n récente.", "No recent n8n run.") }
+            guard let r = s.runs.first else { return t("Aucune exécution n8n récente.",
+                                                        "No recent n8n run.",
+                                                        "Nenhuma execução recente no n8n.") }
             let failed = s.runs.filter { !$0.ok }.count
             var out = t("Dernier workflow : \(r.workflow), \(r.ok ? "réussi" : "en échec"), il y a \(r.ago).",
-                        "Last workflow: \(r.workflow), \(r.ok ? "succeeded" : "failed"), \(r.ago) ago.")
-            if failed > 0 && r.ok { out += t(" \(failed) échec\(failed > 1 ? "s" : "") récent\(failed > 1 ? "s" : "").", " \(failed) recent failure\(failed > 1 ? "s" : "").") }
+                        "Last workflow: \(r.workflow), \(r.ok ? "succeeded" : "failed"), \(r.ago) ago.",
+                        "Último workflow: \(r.workflow), \(r.ok ? "com sucesso" : "com falha"), há \(r.ago).")
+            if failed > 0 && r.ok { out += t(" \(failed) échec\(failed > 1 ? "s" : "") récent\(failed > 1 ? "s" : "").", " \(failed) recent failure\(failed > 1 ? "s" : "").", " \(failed) falha\(failed > 1 ? "s" : "") recente\(failed > 1 ? "s" : "").") }
             return out
 
         case .notion:
-            guard let p = s.pages.first else { return t("Aucune page Notion récente.", "No recent Notion page.") }
-            return t("Dernière page modifiée : \(p.title), il y a \(p.ago).", "Last edited page: \(p.title), \(p.ago) ago.")
+            guard let p = s.pages.first else { return t("Aucune page Notion récente.",
+                                                         "No recent Notion page.",
+                                                         "Nenhuma página recente no Notion.") }
+            return t("Dernière page modifiée : \(p.title), il y a \(p.ago).",
+                      "Last edited page: \(p.title), \(p.ago) ago.",
+                      "Última página editada: \(p.title), há \(p.ago).")
 
         case .calcom:
-            guard let b = s.bookings.first else { return t("Aucun rendez-vous à venir.", "No upcoming booking.") }
-            let who = b.with.map { t(" avec \($0)", " with \($0)") } ?? ""
-            var out = t("Prochain rendez-vous : \(b.title)\(who), \(b.when).", "Next booking: \(b.title)\(who), \(b.when).")
-            if s.bookings.count > 1 { out += t(" \(s.bookings.count) au total.", " \(s.bookings.count) in total.") }
+            guard let b = s.bookings.first else { return t("Aucun rendez-vous à venir.",
+                                                            "No upcoming booking.",
+                                                            "Nenhum compromisso futuro.") }
+            let who = b.with.map { t(" avec \($0)",
+                                      " with \($0)",
+                                      " com \($0)") } ?? ""
+            var out = t("Prochain rendez-vous : \(b.title)\(who), \(b.when).",
+                         "Next booking: \(b.title)\(who), \(b.when).",
+                         "Próximo compromisso: \(b.title)\(who), \(b.when).")
+            if s.bookings.count > 1 { out += t(" \(s.bookings.count) au total.",
+                                                " \(s.bookings.count) in total.",
+                                                " \(s.bookings.count) no total.") }
             return out
 
         case .agents:
             if let tool = s.approvalPending {
-                return t("Une demande d'autorisation attend ton clic : \(tool).", "A permission request is waiting for your click: \(tool).")
+                return t("Une demande d'autorisation attend ton clic : \(tool).",
+                          "A permission request is waiting for your click: \(tool).",
+                          "Um pedido de autorização espera seu clique: \(tool).")
             }
             let busy = s.sessions.filter { $0.state != "idle" && $0.state != "sleeping" }
-            guard !busy.isEmpty else { return t("Aucun agent ne travaille en ce moment.", "No agent is working right now.") }
+            guard !busy.isEmpty else { return t("Aucun agent ne travaille en ce moment.",
+                                                 "No agent is working right now.",
+                                                 "Nenhum agente trabalhando agora.") }
             return busy.prefix(3).map { a in
-                let st = stateText(a.state, fr: fr)
+                let st = stateText(a.state, lang: lang)
                 return a.detail.map { "\(a.name) \(st) : \($0)." } ?? "\(a.name) \(st)."
             }.joined(separator: " ")
 
         case .claudePlan, .codexPlan:
             let name = topic == .claudePlan ? "Claude" : "Codex"
             guard let p = s.plan, p.fiveHourPct != nil || p.sevenDayPct != nil else {
-                return t("Je n'ai pas encore l'usage de ton plan \(name).", "I don't have your \(name) plan usage yet.")
+                return t("Je n'ai pas encore l'usage de ton plan \(name).",
+                          "I don't have your \(name) plan usage yet.",
+                          "Ainda não tenho o uso do seu plano \(name).")
             }
             var parts: [String] = []
-            if let h = p.fiveHourPct { parts.append(t("\(h) % sur 5 heures", "\(h)% of the 5-hour window")) }
-            if let w = p.sevenDayPct { parts.append(t("\(w) % sur la semaine", "\(w)% of the week")) }
-            var out = t("Plan \(name) : ", "\(name) plan: ") + parts.joined(separator: t(" et ", " and ")) + "."
-            if let r = p.resetsIn { out += t(" Remise à zéro dans \(r).", " Resets in \(r).") }
+            if let h = p.fiveHourPct { parts.append(t("\(h) % sur 5 heures",
+                                                       "\(h)% of the 5-hour window",
+                                                       "\(h)% da janela de 5 horas")) }
+            if let w = p.sevenDayPct { parts.append(t("\(w) % sur la semaine",
+                                                       "\(w)% of the week",
+                                                       "\(w)% da semana")) }
+            var out = t("Plan \(name) : ",
+                         "\(name) plan: ",
+                         "Plano \(name): ") + parts.joined(separator: t(" et ",
+                                                                                          " and ",
+                                                                                          " e ")) + "."
+            if let r = p.resetsIn { out += t(" Remise à zéro dans \(r).",
+                                              " Resets in \(r).",
+                                              " Zera em \(r).") }
             return out
 
         case .music:
-            guard let n = s.nowPlaying else { return t("Rien ne joue en ce moment.", "Nothing is playing right now.") }
-            return n.artist.map { t("C'est \(n.title), de \($0).", "It's \(n.title) by \($0).") } ?? n.title
+            guard let n = s.nowPlaying else { return t("Rien ne joue en ce moment.",
+                                                        "Nothing is playing right now.",
+                                                        "Nada tocando agora.") }
+            return n.artist.map { t("C'est \(n.title), de \($0).",
+                                     "It's \(n.title) by \($0).",
+                                     "É \(n.title), de \($0).") } ?? n.title
 
         case .pills:
-            let main = s.mainPill.map { t("Pilule principale : \($0).", "Main pill: \($0).") } ?? ""
-            let others = s.activePills.isEmpty ? t(" Aucune autre pilule.", " No other pill.")
-                : t(" Actives : \(s.activePills.joined(separator: ", ")).", " Active: \(s.activePills.joined(separator: ", ")).")
+            let main = s.mainPill.map { t("Pilule principale : \($0).",
+                                           "Main pill: \($0).",
+                                           "Pílula principal: \($0).") } ?? ""
+            let others = s.activePills.isEmpty ? t(" Aucune autre pilule.",
+                                                    " No other pill.",
+                                                    " Nenhuma outra pílula.")
+                : t(" Actives : \(s.activePills.joined(separator: ", ")).", " Active: \(s.activePills.joined(separator: ", ")).", " Ativas: \(s.activePills.joined(separator: ", ")).")
             return (main + others).trimmingCharacters(in: .whitespaces)
 
         case .weatherToday, .weatherTomorrow:
-            if s.weatherOff { return t("Active la météo dans les réglages de Coucou, section Voix.", "Turn on weather in Coucou's settings, Voice section.") }
-            if s.weatherNoCity { return t("Indique ta ville dans les réglages de Coucou, section Voix.", "Set your city in Coucou's settings, Voice section.") }
-            guard let w = s.weather else { return t("Je n'arrive pas à avoir la météo pour l'instant.", "I can't get the weather right now.") }
-            let sky = weatherText(w.code, fr: fr)
+            if s.weatherOff { return t("Active la météo dans les réglages de Coucou, section Voix.",
+                                        "Turn on weather in Coucou's settings, Voice section.",
+                                        "Ative o clima nos ajustes do Coucou, seção Voz.") }
+            if s.weatherNoCity { return t("Indique ta ville dans les réglages de Coucou, section Voix.",
+                                           "Set your city in Coucou's settings, Voice section.",
+                                           "Informe sua cidade nos ajustes do Coucou, seção Voz.") }
+            guard let w = s.weather else { return t("Je n'arrive pas à avoir la météo pour l'instant.",
+                                                     "I can't get the weather right now.",
+                                                     "Não consigo ver o clima agora.") }
+            let sky = weatherText(w.code, lang: lang)
             var out: String
             if topic == .weatherTomorrow {
-                out = t("Demain à \(w.city) : \(sky), de \(w.min) à \(w.max) degrés.", "Tomorrow in \(w.city): \(sky), \(w.min) to \(w.max) degrees.")
+                out = t("Demain à \(w.city) : \(sky), de \(w.min) à \(w.max) degrés.",
+                         "Tomorrow in \(w.city): \(sky), \(w.min) to \(w.max) degrees.",
+                         "Amanhã em \(w.city): \(sky), de \(w.min) a \(w.max) graus.")
             } else if let now = w.nowTemp {
                 out = t("À \(w.city), \(now) degrés, \(sky). Entre \(w.min) et \(w.max) aujourd'hui.",
-                        "In \(w.city), \(now) degrees, \(sky). Between \(w.min) and \(w.max) today.")
+                         "In \(w.city), \(now) degrees, \(sky). Between \(w.min) and \(w.max) today.",
+                         "Em \(w.city), \(now) graus, \(sky). Entre \(w.min) e \(w.max) hoje.")
             } else {
-                out = t("Aujourd'hui à \(w.city) : \(sky), de \(w.min) à \(w.max) degrés.", "Today in \(w.city): \(sky), \(w.min) to \(w.max) degrees.")
+                out = t("Aujourd'hui à \(w.city) : \(sky), de \(w.min) à \(w.max) degrés.",
+                         "Today in \(w.city): \(sky), \(w.min) to \(w.max) degrees.",
+                         "Hoje em \(w.city): \(sky), de \(w.min) a \(w.max) graus.")
             }
-            if let rain = w.rainChance, rain >= 30 { out += t(" \(rain) % de risque de pluie.", " \(rain)% chance of rain.") }
+            if let rain = w.rainChance, rain >= 30 { out += t(" \(rain) % de risque de pluie.",
+                                                               " \(rain)% chance of rain.",
+                                                               " \(rain)% de chance de chuva.") }
             return out
         }
     }
 
-    static func serviceName(_ topic: VoiceTopic) -> String {
+    static func serviceName(_ topic: VoiceTopic, lang: String = "en") -> String {
         switch topic {
         case .stripe:     return "Stripe"
         case .github:     return "GitHub"
@@ -752,42 +847,42 @@ enum VoiceAnswer {
         case .claudePlan: return "Claude"
         case .codexPlan:  return "Codex"
         case .agents:     return "Claude Code"
-        case .music:      return "Music"
+        case .music:      return lang == "fr" ? "Musique" : lang == "pt-BR" ? "Música" : "Music"
         case .pills:      return "Coucou"
-        case .weatherToday, .weatherTomorrow: return "Météo"
+        case .weatherToday, .weatherTomorrow: return lang == "fr" ? "Météo" : lang == "pt-BR" ? "Clima" : "Weather"
         }
     }
 
-    static func stateText(_ state: String, fr: Bool) -> String {
+    static func stateText(_ state: String, lang: String) -> String {
         switch state {
-        case "working":   return fr ? "travaille" : "is working"
-        case "thinking":  return fr ? "réfléchit" : "is thinking"
-        case "searching": return fr ? "cherche" : "is searching"
-        case "approval":  return fr ? "attend ton autorisation" : "is waiting for your approval"
-        case "question":  return fr ? "te pose une question" : "has a question for you"
-        case "error":     return fr ? "est en erreur" : "hit an error"
-        case "finished":  return fr ? "a terminé" : "is done"
-        case "ratelimit": return fr ? "a atteint sa limite" : "hit its rate limit"
-        default:          return fr ? "est actif" : "is active"
+        case "working":   return lang == "fr" ? "travaille" : lang == "pt-BR" ? "trabalhando" : "is working"
+        case "thinking":  return lang == "fr" ? "réfléchit" : lang == "pt-BR" ? "pensando" : "is thinking"
+        case "searching": return lang == "fr" ? "cherche" : lang == "pt-BR" ? "buscando" : "is searching"
+        case "approval":  return lang == "fr" ? "attend ton autorisation" : lang == "pt-BR" ? "aguarda sua autorização" : "is waiting for your approval"
+        case "question":  return lang == "fr" ? "te pose une question" : lang == "pt-BR" ? "tem uma pergunta para você" : "has a question for you"
+        case "error":     return lang == "fr" ? "est en erreur" : lang == "pt-BR" ? "teve um erro" : "hit an error"
+        case "finished":  return lang == "fr" ? "a terminé" : lang == "pt-BR" ? "terminou" : "is done"
+        case "ratelimit": return lang == "fr" ? "a atteint sa limite" : lang == "pt-BR" ? "atingiu o limite" : "hit its rate limit"
+        default:          return lang == "fr" ? "est actif" : lang == "pt-BR" ? "está ativo" : "is active"
         }
     }
 
     /// WMO weather codes (Open-Meteo).
-    static func weatherText(_ code: Int, fr: Bool) -> String {
+    static func weatherText(_ code: Int, lang: String) -> String {
         switch code {
-        case 0:            return fr ? "ciel dégagé" : "clear sky"
-        case 1, 2:         return fr ? "quelques nuages" : "partly cloudy"
-        case 3:            return fr ? "couvert" : "overcast"
-        case 45, 48:       return fr ? "brouillard" : "fog"
-        case 51, 53, 55, 56, 57: return fr ? "bruine" : "drizzle"
-        case 61, 63, 66:   return fr ? "pluie" : "rain"
-        case 65, 67:       return fr ? "forte pluie" : "heavy rain"
-        case 71, 73, 75, 77: return fr ? "neige" : "snow"
-        case 80, 81:       return fr ? "averses" : "showers"
-        case 82:           return fr ? "fortes averses" : "heavy showers"
-        case 85, 86:       return fr ? "averses de neige" : "snow showers"
-        case 95, 96, 99:   return fr ? "orages" : "thunderstorms"
-        default:           return fr ? "temps variable" : "mixed weather"
+        case 0:            return lang == "fr" ? "ciel dégagé" : lang == "pt-BR" ? "céu limpo" : "clear sky"
+        case 1, 2:         return lang == "fr" ? "quelques nuages" : lang == "pt-BR" ? "algumas nuvens" : "partly cloudy"
+        case 3:            return lang == "fr" ? "couvert" : lang == "pt-BR" ? "nublado" : "overcast"
+        case 45, 48:       return lang == "fr" ? "brouillard" : lang == "pt-BR" ? "nevoeiro" : "fog"
+        case 51, 53, 55, 56, 57: return lang == "fr" ? "bruine" : lang == "pt-BR" ? "garoa" : "drizzle"
+        case 61, 63, 66:   return lang == "fr" ? "pluie" : lang == "pt-BR" ? "chuva" : "rain"
+        case 65, 67:       return lang == "fr" ? "forte pluie" : lang == "pt-BR" ? "chuva forte" : "heavy rain"
+        case 71, 73, 75, 77: return lang == "fr" ? "neige" : lang == "pt-BR" ? "neve" : "snow"
+        case 80, 81:       return lang == "fr" ? "averses" : lang == "pt-BR" ? "pancadas de chuva" : "showers"
+        case 82:           return lang == "fr" ? "fortes averses" : lang == "pt-BR" ? "pancadas fortes" : "heavy showers"
+        case 85, 86:       return lang == "fr" ? "averses de neige" : lang == "pt-BR" ? "pancadas de neve" : "snow showers"
+        case 95, 96, 99:   return lang == "fr" ? "orages" : lang == "pt-BR" ? "tempestades" : "thunderstorms"
+        default:           return lang == "fr" ? "temps variable" : lang == "pt-BR" ? "tempo instável" : "mixed weather"
         }
     }
 }

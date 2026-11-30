@@ -110,6 +110,17 @@ final class VoiceBrain {
 
     /// Instructions in the language Coucou speaks (Settings → Voice, English by default).
     static func instructions() -> String {
+        if VoiceSettings.language == "pt-BR" {
+            return """
+            Você é o Coucou, um assistente no notch do MacBook. O usuário pode falar português, inglês ou francês: responda sempre em português (Brasil).
+            Responda com no máximo 1 a 2 frases curtas. Seja direto e conciso.
+            Só faça uma pergunta se realmente precisar de um detalhe para agir: uma só, curta, terminando com "?". Caso contrário, nunca termine com pergunta.
+            Use as ferramentas para pílulas e música.
+            Para qualquer pergunta sobre Stripe, GitHub, Vercel, Resend, n8n, Notion, Cal.com, agentes (Claude Code, Codex…), plano Claude ou Codex, música ou clima, chame primeiro a ferramenta de serviço e responda com os dados dela, sem inventar.
+            Para um e-mail, chame a ferramenta de e-mail: o Coucou pergunta o que falta, depois abre o e-mail no notch e é o usuário quem clica em Enviar. Se pedirem para escrever, redija o texto você mesmo.
+            Para nomes de pílulas, use o nome exato dado pelo usuário.
+            """
+        }
         if VoiceSettings.language == "fr" {
             return """
             Tu es Coucou, un assistant dans le notch du MacBook. L'utilisateur peut parler anglais ou français : réponds toujours en français.
@@ -454,7 +465,7 @@ struct ServiceTool: Tool, @unchecked Sendable {
         guard let topic = VoiceTopic(rawValue: arguments.topic) else {
             return "unknown topic: \(arguments.topic)"
         }
-        return await LiveVoiceInfo.shared.answer(topic, locale: Locale(identifier: VoiceSettings.language == "fr" ? "fr-FR" : "en-US"))
+        return await LiveVoiceInfo.shared.answer(topic, locale: VoiceSettings.answerLocale)
     }
 }
 

@@ -59524,7 +59524,7 @@
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Emails"
+            "value" : "E-mails"
           }
         },
         "ru" : {
@@ -78113,6 +78113,12 @@
             "state" : "translated",
             "value" : "在 Binance → API 管理中建立金鑰，僅啟用「讀取資訊」權限。請勿啟用現貨交易或提款。"
           }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Em Binance → Gerenciamento de API, crie uma chave somente com permissão de leitura de informações. Não ative Spot Trading nem saques."
+          }
         }
       }
     },
@@ -78164,6 +78170,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "在 Bybit → API 管理中建立金鑰，僅啟用唯讀權限。取消勾選所有其他權限範圍。"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Em Bybit → Gerenciamento de API, crie uma chave somente com permissões de Leitura. Desmarque todos os outros escopos."
           }
         }
       }
@@ -78217,6 +78229,12 @@
             "state" : "translated",
             "value" : "無法讀取此私鑰。請貼上完整的金鑰，從 BEGIN EC PRIVATE KEY 到 END EC PRIVATE KEY（ECDSA 金鑰）。"
           }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta chave privada não pôde ser lida. Cole a chave inteira, de BEGIN EC PRIVATE KEY até END EC PRIVATE KEY (chave ECDSA)."
+          }
         }
       }
     },
@@ -78268,6 +78286,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "在 coinbase.com → 設定 → API（CDP）→ 建立 API 金鑰，選擇 ECDSA 簽章及僅檢視（View）權限。貼上金鑰名稱（organizations/…/apiKeys/…）及完整的私鑰（BEGIN EC PRIVATE KEY…）。"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Em coinbase.com → Configurações → API (CDP) → Criar chave de API, assinatura ECDSA, permissão Somente visualização. Cole o nome da chave (organizations/…/apiKeys/…) e a chave privada inteira (BEGIN EC PRIVATE KEY…)."
           }
         }
       }
@@ -78321,6 +78345,12 @@
             "state" : "translated",
             "value" : "在 Kraken → 安全性 → API 中建立金鑰，僅啟用 Query Funds 權限。將私鑰（base64）貼至密鑰欄位。"
           }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Em Kraken → Segurança → API, crie uma chave somente com permissão de Consulta de fundos. Cole a chave privada (base64) como segredo."
+          }
         }
       }
     },
@@ -78372,6 +78402,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "在 OKX → API → 建立 V5 API 金鑰中，將權限設為唯讀。請記下密碼片語（passphrase），它只會顯示一次。"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Em OKX → API → Criar chave de API V5. Defina a permissão como Somente leitura. Anote sua passphrase — ela só aparece na criação."
           }
         }
       }
@@ -78994,6 +79030,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "測試中…"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Testando…"
           }
         }
       }

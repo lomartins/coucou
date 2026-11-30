@@ -204,13 +204,19 @@ impl Vad {
     }
 }
 
-/// "fr-FR" for a French answer, else None (the system's language).
+/// "fr-FR" for a French answer, "pt-BR" for a Portuguese one,
+/// else None (the system's language).
 pub fn speech_lang(text: &str) -> Option<&'static str> {
     let n = normalize(text);
     let words: Vec<&str> = n.split(' ').collect();
     let french = ["le", "la", "les", "est", "tu", "vous", "je", "un", "une", "des", "pour", "pas", "c", "et", "sur", "avec", "ton", "ta"];
-    let count = words.iter().filter(|w| french.contains(w)).count();
-    (count * 6 >= words.len().max(1) && count >= 1).then_some("fr-FR")
+    let portuguese = ["voce", "uma", "meu", "minha", "seu", "sua", "isso", "esse", "esta", "para", "porque", "entao", "agora", "horas", "aqui", "muito", "obrigado", "obrigada", "sim", "nao"];
+    let fr = words.iter().filter(|w| french.contains(w)).count();
+    let pt = words.iter().filter(|w| portuguese.contains(w)).count();
+    if pt * 6 >= words.len().max(1) && pt >= 1 && pt >= fr {
+        return Some("pt-BR");
+    }
+    (fr * 6 >= words.len().max(1) && fr >= 1).then_some("fr-FR")
 }
 
 #[cfg(test)]
@@ -261,6 +267,13 @@ mod tests {
     #[test]
     fn french_answers_are_spoken_in_french() {
         assert_eq!(speech_lang("C'est fait, j'ai ajouté Stripe pour toi."), Some("fr-FR"));
+        assert_eq!(speech_lang("Done, Stripe is in the island."), None);
+    }
+
+    #[test]
+    fn portuguese_answers_are_spoken_in_portuguese() {
+        assert_eq!(speech_lang("Pronto, adicionei o Stripe para você."), Some("pt-BR"));
+        assert_eq!(speech_lang("Que horas são?"), Some("pt-BR"));
         assert_eq!(speech_lang("Done, Stripe is in the island."), None);
     }
 }

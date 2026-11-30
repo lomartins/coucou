@@ -1578,10 +1578,11 @@ struct SettingsView: View {
     @State private var elevenKeySaved: Bool = KeychainStore.shared.get(ElevenLabsTTS.keyName) != nil
 
     private func speakVoiceSample() {
-        let en = voiceLanguage != "fr"
-        VoiceSpeaker.shared.speak(en ? "Hi, I'm Coucou. Say OK Coucou whenever you need me."
-                                     : "Salut, c'est Coucou. Dis OK Coucou quand tu as besoin de moi.",
-                                  locale: Locale(identifier: en ? "en-US" : "fr-FR"))
+        let locale = VoiceSettings.answerLocale
+        VoiceSpeaker.shared.speak(voiceLanguage == "fr" ? "Salut, c'est Coucou. Dis OK Coucou quand tu as besoin de moi."
+                                  : voiceLanguage == "pt-BR" ? "Oi, aqui é o Coucou. Diga OK Coucou quando precisar de mim."
+                                  : "Hi, I'm Coucou. Say OK Coucou whenever you need me.",
+                                  locale: locale)
     }
 
     @ViewBuilder private var voiceSection: some View {
@@ -1655,6 +1656,7 @@ struct SettingsView: View {
                         Text(String(localized: "voice.lang-auto")).tag("auto")
                         Text(verbatim: "Français").tag("fr")
                         Text(verbatim: "English").tag("en")
+                        Text(verbatim: "Português").tag("pt-BR")
                     }
                     .labelsHidden()
                     .pickerStyle(.segmented)
@@ -1666,6 +1668,7 @@ struct SettingsView: View {
                     Picker(String(localized: "voice.language"), selection: $voiceLanguage) {
                         Text(verbatim: "Français").tag("fr")
                         Text(verbatim: "English").tag("en")
+                        Text(verbatim: "Português").tag("pt-BR")
                     }
                     .labelsHidden()
                     .pickerStyle(.segmented)
@@ -1736,7 +1739,7 @@ struct SettingsView: View {
                                })
                         .frame(maxWidth: 180)
                     }
-                    let current = VoiceSpeaker.macVoiceName(for: Locale(identifier: voiceLanguage == "fr" ? "fr-FR" : "en-US"),
+                    let current = VoiceSpeaker.macVoiceName(for: VoiceSettings.answerLocale,
                                                             gender: elevenGender)
                     Text(String(format: String(localized: "voice.mac-voice-current %@"), current))
                         .font(.system(size: 11))

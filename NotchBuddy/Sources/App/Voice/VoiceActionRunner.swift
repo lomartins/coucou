@@ -48,7 +48,7 @@ protocol VoiceInfoProviding {
     var webSearchEnabled: Bool { get }
     var hasWebKey: Bool { get }
     /// A short spoken answer from Claude with web search; nil on any failure.
-    func webAnswer(_ question: String, history: [VoiceWebTurn], french: Bool) async -> String?
+    func webAnswer(_ question: String, history: [VoiceWebTurn], language: String) async -> String?
 }
 
 /// One earlier exchange of the web conversation, kept in memory only.
@@ -67,7 +67,7 @@ private final class NullInfo: VoiceInfoProviding {
     func showMailCard(to address: String, subject: String, body: String, file: URL?) {}
     var webSearchEnabled: Bool { false }
     var hasWebKey: Bool { false }
-    func webAnswer(_ question: String, history: [VoiceWebTurn], french: Bool) async -> String? { nil }
+    func webAnswer(_ question: String, history: [VoiceWebTurn], language: String) async -> String? { nil }
 }
 
 // MARK: - Null implementations (test-safe, no AppKit)
@@ -341,15 +341,17 @@ final class VoiceActionRunner {
         if case .switchLanguage(let lang) = pending.kind {
             if Self.isYes(transcript) {
                 onLanguageSwitch?(lang)
-                commandLocale = Locale(identifier: lang == "fr" ? "fr-FR" : "en-US")
+                commandLocale = Locale(identifier: lang == "fr" ? "fr-FR" : lang == "pt-BR" ? "pt-BR" : "en-US")
                 return .init(outcome: .success, message: lang == "fr"
                     ? "D'accord, je te réponds en français maintenant."
+                    : lang == "pt-BR" ? "Fechado, vou te responder em português a partir de agora."
                     : "Sure, I'll answer in English from now on.")
             }
             if Self.isNo(transcript) {
                 let current = commandLocale?.language.languageCode?.identifier ?? "en"
                 return .init(outcome: .success, message: current == "fr"
                     ? "OK, je continue en français."
+                    : current == "pt" ? "Beleza, continuo respondendo em português."
                     : "Okay, I'll keep answering in English.")
             }
             if !pending.askedAgain {
@@ -435,7 +437,7 @@ final class VoiceActionRunner {
             pendingQuestion = PendingVoiceQuestion(kind: .webQuery, text: text)
             return .init(outcome: .question(text: text), message: text)
         }
-        guard let answer = await info.webAnswer(q, history: webHistory, french: answersFrench),
+        guard let answer = await info.webAnswer(q, history: webHistory, language: answerLanguage),
               !answer.isEmpty else {
             return .init(outcome: .failure, message: t("Je n'arrive pas à chercher sur internet là, réessaie dans un instant.",
                                                        "I can't reach the web right now, try again in a moment."))
@@ -478,8 +480,20 @@ final class VoiceActionRunner {
         return false
     }
 
-    private var answersFrench: Bool { commandLocale?.language.languageCode?.identifier == "fr" }
-    private func t(_ fr: String, _ en: String) -> String { answersFrench ? fr : en }
+    /// "fr", "pt-BR" or "en": the language Coucou is currently answering in.
+    /// `commandLocale` carries a bare language code ("pt"), normalised to "pt-BR".
+    private var answerLanguage: String {
+        switch commandLocale?.language.languageCode?.identifier ?? "en" {
+        case "fr": return "fr"
+        case "pt": return "pt-BR"
+        default: return "en"
+        }
+    }
+    private var answersFrench: Bool { answerLanguage == "fr" }
+    private func t(_ fr: String, _ en: String, _ pt: String? = nil) -> String {
+        if answerLanguage == "pt-BR" { return pt ?? en }
+        return answersFrench ? fr : en
+    }
 
     func startMail(_ request: VoiceQuery.MailRequest) async -> VoiceActionResult {
         mail = request
@@ -603,19 +617,26 @@ final class VoiceActionRunner {
     static func cancelsMail(_ s: String) -> Bool {
         let t = IntentParser.normalise(s)
         return ["annule", "annuler", "annule le mail", "annule tout", "laisse tomber", "oublie",
-                "stop", "cancel", "cancel it", "never mind", "forget it"].contains(t)
+                "stop", "cancel", "cancel it", "never mind", "forget it",
+                "cancela", "cancelar", "cancela tudo", "esquece", "deixa pra la", "melhor nao"].contains(t)
     }
 
     /// Asked once, in the current answer language, when I speak another one.
     func offerLanguageSwitch(to lang: String) -> String {
         let current = commandLocale?.language.languageCode?.identifier ?? "en"
+        let cur: String = current == "fr" ? "fr" : current == "pt" ? "pt-BR" : "en"
         let text: String
         if lang == "fr" {
-            text = current == "fr" ? "Tu veux que je te réponde en français ?"
-                                   : "By the way, you're speaking French. Want me to answer in French?"
+            text = cur == "fr" ? "Tu veux que je te réponde en français ?"
+                               : "By the way, you're speaking French. Want me to answer in French?"
+        } else if lang == "pt-BR" || lang == "pt" {
+            text = cur == "pt-BR" ? "Quer que eu te responda em português?"
+                 : cur == "fr" ? "Au fait, tu me parles portugais. Tu veux que je te réponde en portugais ?"
+                 : "By the way, you're speaking Portuguese. Want me to answer in Portuguese?"
         } else {
-            text = current == "fr" ? "Au fait, tu me parles en anglais. Tu veux que je te réponde en anglais ?"
-                                   : "Want me to answer in English?"
+            text = cur == "fr" ? "Au fait, tu me parles anglais. Tu veux que je te réponde en anglais ?"
+                 : cur == "pt-BR" ? "A propósito, você está falando inglês. Quer que eu responda em inglês?"
+                 : "Want me to answer in English?"
         }
         pendingQuestion = PendingVoiceQuestion(kind: .switchLanguage(to: lang), text: text)
         return text
@@ -626,13 +647,15 @@ final class VoiceActionRunner {
         if isNo(s) { return false }
         return ["oui", "ouais", "ouai", "yes", "yeah", "yep", "sure", "ok", "okay", "d accord", "vas y",
                 "volontiers", "carrement", "please", "absolument", "bien sur", "go", "of course", "why not",
-                "pourquoi pas", "allez"].contains { t.contains(" " + $0 + " ") }
+                "pourquoi pas", "allez",
+                "sim", "isso", "claro", "com certeza", "pode ser", "manda", "bora", "fechado", "beleza"].contains { t.contains(" " + $0 + " ") }
     }
 
     static func isNo(_ s: String) -> Bool {
         let t = " " + IntentParser.normalise(s) + " "
         return ["non", "no", "nope", "nah", "pas besoin", "garde", "keep", "laisse", "c est bon comme ca",
-                "stay", "reste", "don t", "dont"].contains { t.contains(" " + $0 + " ") }
+                "stay", "reste", "don t", "dont",
+                "nao", "nem", "deixa", "esquece", "melhor nao", "agora nao"].contains { t.contains(" " + $0 + " ") }
     }
 
     /// "Je veux que tu ajoutes" (no pill named) → asks which pill, and listens for it.

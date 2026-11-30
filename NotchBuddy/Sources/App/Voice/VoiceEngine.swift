@@ -707,10 +707,11 @@ final class VoiceEngine: ObservableObject {
         switch VoiceSettings.listenLanguage {
         case "fr": candidates = [Locale(identifier: "fr-FR"), Locale(identifier: "fr-CA")]
         case "en": candidates = [Locale(identifier: "en-US"), Locale(identifier: "en-GB"), Locale(identifier: "en-AU")]
+        case "pt-BR": candidates = [Locale(identifier: "pt-BR"), Locale(identifier: "pt-PT")]
         default:   candidates = []
         }
         candidates += MacDictation.automaticLocales()
-        candidates += [Locale(identifier: "en-US"), Locale(identifier: "fr-FR")]
+        candidates += [Locale(identifier: "en-US"), Locale(identifier: "fr-FR"), Locale(identifier: "pt-BR")]
         for locale in candidates {
             if let r = SFSpeechRecognizer(locale: locale),
                r.supportsOnDeviceRecognition, r.isAvailable {
