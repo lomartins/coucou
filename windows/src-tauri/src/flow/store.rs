@@ -118,6 +118,26 @@ pub struct Prefs {
     pub voice_gender: String,
     /// One short press of the key starts hands-free dictation, instead of two.
     pub one_tap_hands_free: bool,
+    /// Quantas pessoas há na gravação de uma chamada: -1 = descobrir sozinho, 1 a 10 = esse número.
+    pub diarize_speakers: i32,
+    /// Quanto as vozes parecidas se fundem (0.3 a 0.95): mais alto, menos pessoas.
+    pub diarize_threshold: f32,
+    /// O modelo de voz que separa as pessoas.
+    pub diarize_embedding: crate::speech::Embedding,
+}
+
+impl Prefs {
+    /// O que vai para o diarizador, já dentro dos limites.
+    pub fn diarize_opts(&self) -> crate::speech::DiarizeOpts {
+        crate::speech::DiarizeOpts { speakers: self.diarize_speakers, threshold: self.diarize_threshold, embedding: self.diarize_embedding }.sanitized()
+    }
+
+    /// Põe as escolhas de separação de vozes dentro dos limites antes de guardar.
+    pub fn sanitize(&mut self) {
+        let o = self.diarize_opts();
+        self.diarize_speakers = o.speakers;
+        self.diarize_threshold = o.threshold;
+    }
 }
 
 impl Default for Prefs {
@@ -139,6 +159,9 @@ impl Default for Prefs {
             voice_output: "system".into(),
             voice_gender: "female".into(),
             one_tap_hands_free: false,
+            diarize_speakers: -1,
+            diarize_threshold: 0.7,
+            diarize_embedding: crate::speech::Embedding::default(),
         }
     }
 }
@@ -608,5 +631,26 @@ mod tests {
         assert_eq!(p.key, FlowKey::RightAlt);
         assert_eq!(p.keep_days, 30);
         assert!(p.open_at_launch);
+    }
+
+    #[test]
+    fn the_voice_separation_has_defaults_and_stays_in_range() {
+        // Um prefs.json de antes dos campos novos: tudo automático, limiar 0.7, CampPlus.
+        let mut p: Prefs = serde_json::from_str(r#"{"enabled":true}"#).unwrap();
+        assert_eq!((p.diarize_speakers, p.diarize_threshold), (-1, 0.7));
+        assert_eq!(p.diarize_embedding, crate::speech::Embedding::CampplusZhEn);
+        // Escrito em camelCase, lido de volta.
+        let q: Prefs = serde_json::from_str(r#"{"diarizeSpeakers":3,"diarizeThreshold":0.55,"diarizeEmbedding":"titanet_small"}"#).unwrap();
+        assert_eq!((q.diarize_speakers, q.diarize_threshold), (3, 0.55));
+        assert_eq!(q.diarize_embedding, crate::speech::Embedding::TitanetSmall);
+        // Fora dos limites: preso (limiar) ou automático (pessoas).
+        p.diarize_speakers = 99;
+        p.diarize_threshold = 0.05;
+        p.sanitize();
+        assert_eq!((p.diarize_speakers, p.diarize_threshold), (-1, 0.3));
+        // Um modelo de voz que esta versão não conhece não derruba o resto das preferências.
+        let r: Prefs = serde_json::from_str(r#"{"enabled":true,"diarizeEmbedding":"reverb"}"#).unwrap();
+        assert!(r.enabled);
+        assert_eq!(r.diarize_embedding, crate::speech::Embedding::CampplusZhEn);
     }
 }

@@ -8,7 +8,7 @@ import { FlowBridge, clock, speakerColor, type Note, type NotesState } from "../
 import type { HubContext } from "../shell";
 import { emptyState, glowCard } from "../hero";
 import { button, iconButton, segmented } from "../ui";
-import { modelsControl } from "./flowsettings";
+import { modelsCard, modelsControl, speakerSeparation } from "./flowsettings";
 
 const lang = () => document.documentElement.lang || undefined;
 
@@ -34,6 +34,15 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       modelsControl(ctx, () => ctx.navigate("notes")),
     ));
   }
+
+  // Speaker separation and the models' files, folded away until wanted.
+  const separation = h("details", { class: "hub-card", style: "padding:10px 14px" },
+    h("summary", { style: "cursor:pointer;font:600 13px var(--font)", text: t("Speaker separation") }),
+    speakerSeparation(ctx, "notes"),
+    h("div", { style: "font:600 13px var(--font);margin:12px 0 6px", text: t("Models") }),
+    modelsCard(ctx),
+  );
+  page.append(separation);
 
   const listEl = h("div", { class: "hub-notes-list" });
   const detail = h("div", { class: "hub-note-detail" });

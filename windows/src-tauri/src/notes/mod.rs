@@ -498,15 +498,17 @@ fn transcript(app: &AppHandle, taker: &Arc<NoteTaker>, id: &str) -> Result<(), S
         return Err(t("The recording of this call is gone."));
     }
     let me = t("Me");
+    // Número de pessoas, limiar e modelo de voz: as mesmas prefs de onde vem o microfone.
+    let opts = crate::flow::get(app).map(|f| f.store.lock().unwrap().prefs.diarize_opts()).unwrap_or_default();
     let (mine, mic_samples) = words_in(&mic_path)?;
     let (theirs, system_samples) = words_in(&system_path)?;
     let built = if theirs.len() >= 5 {
         // A call: you on the microphone, the others on the computer's sound.
-        let turns = speech::diarize(&system_samples);
+        let turns = speech::diarize(&system_samples, opts);
         builder::build(&mine, &theirs, &turns, &me, person_name)
     } else if mine.len() >= 20 {
         // People around the computer: one recording, the voices told apart.
-        let turns = speech::diarize(&mic_samples);
+        let turns = speech::diarize(&mic_samples, opts);
         let voices: std::collections::HashSet<&str> = turns.iter().map(|t| t.speaker.as_str()).collect();
         if voices.len() > 1 {
             builder::build_room(&mine, &turns, person_name)

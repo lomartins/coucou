@@ -58,17 +58,81 @@ export interface FlowPrefs {
   muteOthers: boolean;
   /** One short press of the key starts hands-free dictation, instead of two. */
   oneTapHandsFree: boolean;
+  /** People in a call's recording: -1 finds them by itself, 1 to 10 is that number. */
+  diarizeSpeakers: number;
+  /** How alike two voices must be to be one person (0.3 to 0.95): higher, fewer people. */
+  diarizeThreshold: number;
+  /** The voice model that tells the people apart. */
+  diarizeEmbedding: EmbeddingId;
+}
+
+export type EmbeddingId = "campplus_zh_en" | "wespeaker_en_CAMpp_LM" | "titanet_small";
+
+/** The limits the app accepts (the backend holds the same ones). */
+export const DIARIZE_THRESHOLD_MIN = 0.3;
+export const DIARIZE_THRESHOLD_MAX = 0.95;
+export const DIARIZE_SPEAKERS_MAX = 10;
+
+/** Sensitivity 0–100 → threshold: the more sensitive, the lower the threshold (voices are split more). */
+export function thresholdFromSensitivity(sensitivity: number): number {
+  const s = Math.min(100, Math.max(0, sensitivity));
+  const v = DIARIZE_THRESHOLD_MAX - (s / 100) * (DIARIZE_THRESHOLD_MAX - DIARIZE_THRESHOLD_MIN);
+  return Math.round(v * 100) / 100;
+}
+
+export function sensitivityFromThreshold(threshold: number): number {
+  const t = Math.min(DIARIZE_THRESHOLD_MAX, Math.max(DIARIZE_THRESHOLD_MIN, threshold));
+  return Math.round(((DIARIZE_THRESHOLD_MAX - t) / (DIARIZE_THRESHOLD_MAX - DIARIZE_THRESHOLD_MIN)) * 100);
 }
 
 export type ModelState =
   | { state: "missing" }
   | { state: "downloading"; fraction: number }
   | { state: "ready" }
-  | { state: "failed"; error: string };
+  | { state: "failed"; error: string }
+  /** A file's SHA-256 does not match (found by "Verify"). Only in a set, never in `parakeet`. */
+  | { state: "corrupt"; files: string[] };
+
+export interface ModelFileInfo {
+  name: string;
+  /** The model's own name, to show as it is. */
+  label: string;
+  role: "recognition" | "segmentation" | "embedding";
+  revision: string;
+  size: number;
+  sha256: string;
+  present: boolean;
+  /** The hash was checked this session (download or "Verify"). */
+  verified: boolean;
+  path: string;
+}
+
+/** A set of model files: what it is, where it came from, how it is. */
+export interface ModelInfo {
+  id: string;
+  name: string;
+  version: string;
+  revision: string;
+  role: "recognition" | "diarization" | "embedding";
+  files: ModelFileInfo[];
+  state: ModelState;
+  totalSize: number;
+}
+
+export interface EmbeddingInfo {
+  id: EmbeddingId;
+  name: string;
+  setId: string;
+  defaultThreshold: number;
+  present: boolean;
+}
 
 export interface ModelsStatus {
   parakeet: ModelState;
   downloadMb: number;
+  /** Every set with its files; absent from an older backend. */
+  sets?: ModelInfo[];
+  embeddings?: EmbeddingInfo[];
 }
 
 export interface FlowStatus {
@@ -222,6 +286,8 @@ export const FlowBridge = {
   pasteAgain: () => call<void>("flow_paste_again"),
   download: () => call<void>("flow_models_download"),
   removeModels: () => call<void>("flow_models_remove"),
+  /** Rehash the files of one set (or all of them) and say which do not match. */
+  verifyModels: (setId?: string) => call<ModelsStatus>("flow_models_verify", { setId: setId ?? null }),
 
   notes: () => call<NotesState>("notes_state"),
   startNote: () => callOrThrow<string>("notes_start"),

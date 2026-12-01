@@ -83,7 +83,7 @@ const DEFAULT_STATUS: FlowStatus = {
   prefs: {
     enabled: false, key: "right_ctrl", keyCombo: [], edge: "bottom", hidePill: false, mic: "", keepDays: 30, cleanup: false,
     defaultStyle: "natural", summaryEngine: "claude", openAtLaunch: true, voice: false, voiceOutput: "system", voiceGender: "female", muteOthers: true,
-    oneTapHandsFree: false,
+    oneTapHandsFree: false, diarizeSpeakers: -1, diarizeThreshold: 0.7, diarizeEmbedding: "campplus_zh_en",
   },
   models: { parakeet: { state: "missing" }, downloadMb: 700 },
   keys: "ok",

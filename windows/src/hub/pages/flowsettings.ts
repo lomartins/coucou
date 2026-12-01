@@ -5,9 +5,12 @@
 import { h, clear } from "../../views/dom";
 import { t } from "../../i18n/i18n";
 import { onEvent } from "../../core/bridge";
-import { FlowBridge, flowKeyId, type Edge, type FlowKey, type ModelsStatus } from "../../core/flow";
+import {
+  DIARIZE_SPEAKERS_MAX, FlowBridge, flowKeyId, sensitivityFromThreshold, thresholdFromSensitivity,
+  type Edge, type EmbeddingId, type FlowKey, type ModelInfo, type ModelsStatus,
+} from "../../core/flow";
 import { comboFromKeys } from "../keys";
-import type { HubContext } from "../shell";
+import type { HubContext, PageId } from "../shell";
 import { pageSave } from "../save";
 import { anchor, button, card, divider, keyKeycap, keycap, keyLabel, label, number, row, segmented, select, toggle } from "../ui";
 
@@ -53,6 +56,127 @@ export function modelsControl(ctx: HubContext, onReady?: () => void): HTMLElemen
     ctx.status.models = models;
     draw(models);
     if (!wasReady && models.parakeet.state === "ready") onReady?.();
+  });
+  return el;
+}
+
+/** "ab12cd34ef56…": the start of a hash, enough to compare; the whole one is the tooltip. */
+const shortSha = (sha: string) => sha.slice(0, 12);
+const megabytes = (bytes: number) => `${number(bytes / 1_000_000, 1)} MB`;
+
+/** What a file does, in words. The models' own names are not translated. */
+function roleLabel(role: string): string {
+  if (role === "segmentation") return t("Segmentation model");
+  if (role === "embedding") return t("Voice embedding model");
+  return t("Recognition");
+}
+
+function stateLabel(set: ModelInfo): string {
+  const s = set.state;
+  if (s.state === "downloading") return `${Math.round(s.fraction * 100)} %`;
+  if (s.state === "ready") return `✓ ${t("Ready")}`;
+  if (s.state === "failed") return t("Failed");
+  if (s.state === "corrupt") return t("Corrupt");
+  return t("Missing");
+}
+
+/**
+ * Speaker separation: how many people, how sensitive, which voice model, and
+ * what is in use now. The choices are kept as they are moved.
+ */
+export function speakerSeparation(ctx: HubContext, page: PageId): HTMLElement {
+  const prefs = ctx.status.prefs;
+  const embeddings = ctx.status.models.embeddings ?? [];
+  const people: [string, string][] = [["-1", t("Automatic")]];
+  for (let n = 1; n <= DIARIZE_SPEAKERS_MAX; n++) people.push([String(n), String(n)]);
+
+  const sensitivity = sensitivityFromThreshold(prefs.diarizeThreshold);
+  const slider = h("input", { type: "range", min: "0", max: "100", step: "1", value: String(sensitivity), style: "width:140px" }) as HTMLInputElement;
+  const value = h("span", { class: "hub-note", style: "min-width:84px;text-align:end" });
+  const inUse = h("div", { class: "hub-note" });
+  const draw = () => {
+    const p = ctx.status.prefs;
+    const named = embeddings.find((e) => e.id === p.diarizeEmbedding)?.name ?? p.diarizeEmbedding;
+    value.textContent = `${sensitivityFromThreshold(p.diarizeThreshold)} % · ${number(p.diarizeThreshold, 2)}`;
+    inUse.textContent = `${t("In use")}: ${t("Number of people")} ${p.diarizeSpeakers > 0 ? p.diarizeSpeakers : t("Automatic")} · ${t("Voice sensitivity")} ${value.textContent} · ${named}`;
+  };
+  // Saves when the slider is let go; the number follows it while it moves.
+  slider.addEventListener("input", () => {
+    ctx.status.prefs.diarizeThreshold = thresholdFromSensitivity(Number(slider.value));
+    draw();
+  });
+  slider.addEventListener("change", () => void ctx.setPrefs((p) => (p.diarizeThreshold = thresholdFromSensitivity(Number(slider.value)))));
+  draw();
+
+  const choices: [EmbeddingId, string][] = embeddings.map((e) => [e.id, e.name]);
+  const embeddingRow = choices.length
+    ? [
+        divider(),
+        row(t("Voice embedding model"), t("Downloaded when you pick it; until then, the default model is used."),
+          select(choices, prefs.diarizeEmbedding, (id) => {
+            const picked = embeddings.find((e) => e.id === id);
+            // Each model has its own sensible threshold: the slider goes to it.
+            void ctx.setPrefs((p) => {
+              p.diarizeEmbedding = id;
+              if (picked) p.diarizeThreshold = picked.defaultThreshold;
+            }).then(() => {
+              if (picked && !picked.present) void FlowBridge.download();
+              ctx.navigate(page);
+            });
+          })),
+      ]
+    : [];
+  return card(
+    row(t("Number of people"), t("In a call, the others; with people around one computer, everyone."),
+      select(people, String(prefs.diarizeSpeakers), (v) => void ctx.setPrefs((p) => (p.diarizeSpeakers = Number(v))).then(draw))),
+    divider(),
+    row(t("Voice sensitivity"), t("Higher: voices are told apart more easily, but one person may be split in two."), slider, value),
+    ...embeddingRow,
+    inUse,
+  );
+}
+
+/** The model files: what each set is, its revision, every file with its short SHA-256, size and state. */
+export function modelsCard(ctx: HubContext): HTMLElement {
+  const el = card();
+  const verifying = new Set<string>();
+  const draw = () => {
+    clear(el);
+    const sets = ctx.status.models.sets ?? [];
+    for (const [i, set] of sets.entries()) {
+      if (i > 0) el.append(divider());
+      const busy = verifying.has(set.id);
+      const actions: HTMLElement[] = [h("span", { class: "hub-note", text: stateLabel(set) })];
+      if (set.state.state === "corrupt") actions.push(button(t("Download"), () => void FlowBridge.download(), "primary", true));
+      actions.push(button(busy ? t("Verifying…") : t("Verify"), () => {
+        if (verifying.has(set.id)) return;
+        verifying.add(set.id);
+        draw();
+        void FlowBridge.verifyModels(set.id).then((models) => {
+          if (models) ctx.status.models = models;
+        }).finally(() => {
+          verifying.delete(set.id);
+          if (el.isConnected) draw();
+        });
+      }, "", true));
+      el.append(row(set.name, `${set.version} · ${set.revision} · ${megabytes(set.totalSize)}`, ...actions));
+      for (const f of set.files) {
+        const bad = set.state.state === "corrupt" && set.state.files.includes(f.name);
+        const line = row(
+          f.label,
+          `${roleLabel(f.role)} · ${f.name} · ${megabytes(f.size)}`,
+          h("span", { class: "hub-note", title: f.sha256, style: bad ? "color:var(--hub-red,#f87171)" : "", text: `${f.present ? (bad ? "✗" : f.verified ? "✓" : "·") : "–"} ${shortSha(f.sha256)}` }),
+        );
+        line.title = f.path;
+        el.append(line);
+      }
+    }
+  };
+  draw();
+  void onEvent<ModelsStatus>("speech-models", (models) => {
+    if (!el.isConnected) return;
+    ctx.status.models = models;
+    draw();
   });
   return el;
 }
@@ -151,6 +275,10 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
     divider(),
     h("div", { class: "hub-note", text: t("Everything stays on this computer. Tell the people in the call that you are recording.") }),
   )));
+  page.append(label(t("Speaker separation")));
+  page.append(anchor("flow.speakers", speakerSeparation(ctx, "flowsettings")));
+  page.append(label(t("Models")));
+  page.append(anchor("flow.models", modelsCard(ctx)));
 
   // ── App ──
   page.append(label(t("App")));

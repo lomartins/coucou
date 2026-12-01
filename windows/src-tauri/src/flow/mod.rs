@@ -493,7 +493,9 @@ pub fn flow_status(flow: State<Arc<Flow>>) -> FlowStatus {
 }
 
 #[tauri::command]
-pub fn flow_set_prefs(app: AppHandle, flow: State<Arc<Flow>>, prefs: Prefs) {
+pub fn flow_set_prefs(app: AppHandle, flow: State<Arc<Flow>>, mut prefs: Prefs) {
+    // Número de pessoas e limiar fora dos limites voltam para valores válidos.
+    prefs.sanitize();
     let flow = flow.inner().clone();
     let before = {
         let mut store = flow.store.lock().unwrap();
@@ -656,8 +658,18 @@ pub fn flow_paste_again(app: AppHandle, flow: State<Arc<Flow>>) {
 }
 
 #[tauri::command]
-pub fn flow_models_download(app: AppHandle) {
+pub fn flow_models_download(app: AppHandle, flow: State<Arc<Flow>>) {
+    // O modelo de voz escolhido entra no download, se não for o que já vem.
+    speech::want_embedding(flow.store.lock().unwrap().prefs.diarize_embedding);
     speech::download(app);
+}
+
+/// "Verificar": refaz o SHA-256 dos arquivos (de um conjunto, ou de todos) e avisa por `speech-models`.
+#[tauri::command]
+pub async fn flow_models_verify(app: AppHandle, set_id: Option<String>) -> speech::ModelsStatus {
+    let handle = app.clone();
+    let _ = tauri::async_runtime::spawn_blocking(move || speech::verify(&handle, set_id.as_deref())).await;
+    speech::status()
 }
 
 #[tauri::command]

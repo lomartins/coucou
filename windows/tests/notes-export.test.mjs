@@ -40,7 +40,7 @@ async function recordingPage(t) {
     return originalInvoke(cmd, args);
   });
   const page = root();
-  const ctx = { hero: () => root(), status: { models: { parakeet: { state: "ready" } } } };
+  const ctx = { hero: () => root(), status: { models: { parakeet: { state: "ready" } }, prefs: { diarizeSpeakers: -1, diarizeThreshold: 0.7, diarizeEmbedding: "campplus_zh_en" } } };
   await notesPage(page, ctx);
   t.after(() => ctx.onLeave());
   return { page };
