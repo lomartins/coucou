@@ -4,12 +4,13 @@
 
 import { h, clear } from "../../views/dom";
 import { t } from "../../i18n/i18n";
-import { onEvent } from "../../core/bridge";
+import { Bridge, onEvent } from "../../core/bridge";
+import type { Bindings } from "../../core/shortcuts";
 import {
   DIARIZE_SPEAKERS_MAX, FlowBridge, flowKeyId, sensitivityFromThreshold, thresholdFromSensitivity,
   type Edge, type EmbeddingId, type FlowKey, type ModelInfo, type ModelsStatus,
 } from "../../core/flow";
-import { comboFromKeys } from "../keys";
+import { comboFromKeys, comboProblem, comboWarnings, keyErrorText, problemText, warningText } from "../keys";
 import type { HubContext, PageId } from "../shell";
 import { pageSave } from "../save";
 import { anchor, button, card, divider, keyKeycap, keycap, keyLabel, label, number, row, segmented, select, toggle } from "../ui";
@@ -198,9 +199,11 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
     ["custom", t("A shortcut of your own…")],
   ];
   // A shortcut of one's own: its keys, and the button that records new ones.
+  // Coucou's own global shortcuts, to tell when the keys recorded would also fire one.
+  const stored: Bindings | undefined = prefs.key === "custom" ? (await Bridge.boot())?.settings.shortcuts : undefined;
   const recordRow = prefs.key === "custom" && status.keys !== "wayland"
     ? [divider(), row(t("Your shortcut"), t("Hold the keys together to dictate. Its letter no longer reaches the app in front while you hold them."),
-      shortcutRecorder(prefs.keyCombo, status.platform, (combo) => void ctx.setPrefs((p) => {
+      shortcutRecorder(prefs.keyCombo, status.platform, stored, (combo) => void ctx.setPrefs((p) => {
         p.key = "custom";
         p.keyCombo = combo;
       }).then(() => ctx.navigate("flowsettings"))))]
@@ -234,6 +237,22 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
     divider(),
     row(t("Cancel a dictation"), null, keycap(t("Esc"))),
   );
+  // Why the key could not be used (refused, or Coucou went back to Right Ctrl), kept until a new one works.
+  const errorBox = h("div", { class: "hub-keyerror" });
+  const showKeyError = (code: string) => {
+    errorBox.textContent = code ? keyErrorText(code, status.platform) : "";
+    errorBox.style.display = code ? "" : "none";
+  };
+  showKeyError(status.keyError ?? "");
+  keysCard.append(errorBox);
+  void onEvent<string>("flow-key-error", (code) => {
+    if (errorBox.isConnected) showKeyError(code);
+  });
+  if (prefs.key === "custom" && status.keys !== "wayland") {
+    for (const w of comboWarnings(prefs.keyCombo, status.platform)) {
+      keysCard.append(h("div", { class: "hub-warn", text: warningText(w, status.platform) }));
+    }
+  }
   if (status.keys === "wayland") {
     keysCard.append(h("div", {
       class: "hub-warn",
@@ -324,11 +343,15 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
  * The keys of a shortcut of one's own, and "Record": press the keys together
  * (Alt + Shift + F, Left Ctrl…), let go, and they are kept. Esc cancels.
  */
-function shortcutRecorder(combo: string[], platform: "windows" | "linux", onDone: (combo: string[]) => void): HTMLElement {
+function shortcutRecorder(combo: string[], platform: "windows" | "linux", stored: Bindings | undefined, onDone: (combo: string[]) => void): HTMLElement {
   const cap = keycap(combo.length ? keyLabel(`custom:${combo.join("+")}`, platform) : "—");
   const record = button(t("Record"), () => start(), "", true);
-  const el = h("div", { style: "display:flex;align-items:center;gap:8px" }, cap, record);
+  // Why the last recording was not kept.
+  const why = h("span", { class: "hub-note", style: "color:#ff8a80;max-width:260px" });
+  const el = h("div", { style: "display:flex;align-items:center;gap:8px" }, why, cap, record);
   let held = new Set<string>();
+  // Everything pressed during the recording, not only what is held at the end.
+  let everything: string[] = [];
   let seen: string[] = [];
   const stop = () => {
     window.removeEventListener("keydown", down, true);
@@ -345,6 +368,7 @@ function shortcutRecorder(combo: string[], platform: "windows" | "linux", onDone
       return;
     }
     held.add(e.code);
+    if (!everything.includes(e.code)) everything.push(e.code);
     seen = comboFromKeys([...held]);
     cap.textContent = seen.length ? keyLabel(`custom:${seen.join("+")}`, platform) : "…";
   };
@@ -354,11 +378,20 @@ function shortcutRecorder(combo: string[], platform: "windows" | "linux", onDone
     held.delete(e.code);
     if (held.size > 0) return;
     stop();
+    // The keys are checked as pressed (an unknown one is named, not dropped) and against Coucou's own shortcuts.
+    const problem = comboProblem(everything, stored);
+    if (problem) {
+      why.textContent = problemText(problem, platform);
+      cap.textContent = combo.length ? keyLabel(`custom:${combo.join("+")}`, platform) : "—";
+      return;
+    }
     if (seen.length) onDone(seen);
   };
   function start() {
     held = new Set();
     seen = [];
+    everything = [];
+    why.textContent = "";
     cap.textContent = t("Press the keys…");
     record.textContent = t("Cancel");
     record.classList.add("on");

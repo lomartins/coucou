@@ -62,7 +62,7 @@ export interface HubContext {
   navigate(page: PageId): void;
   /** Reads the status again (prefs, models) and redraws the sidebar's line. */
   refresh(): Promise<FlowStatus>;
-  /** Saves new preferences and keeps them as the window's. */
+  /** Saves new preferences and keeps them as the window's. A refused shortcut is kept as `status.keyError`. */
   setPrefs(change: (p: FlowPrefs) => void): Promise<void>;
   /** The band of a page, its Mochis walking. */
   hero(page: PageId, title: string, subtitle: string | null, actions?: HTMLElement[], compact?: boolean): HTMLElement;
@@ -106,6 +106,8 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   let activeAnchor: string | null = null;
   let searchHits: SettingsSearchHit[] = [];
   let status: FlowStatus = (await FlowBridge.status()) ?? DEFAULT_STATUS;
+  /** The reason the last shortcut was refused, until something is saved. */
+  let refusal = "";
   const items = new Map<PageId, HTMLElement>();
   const labels = new Map<PageId, HTMLElement>();
   const searchRows = new Map<string, HTMLElement>();
@@ -126,9 +128,21 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     setPrefs: async (change) => {
       const next = { ...status.prefs };
       change(next);
+      const before = status.prefs;
       status = { ...status, prefs: next };
       drawStatus();
-      await FlowBridge.setPrefs(next);
+      const refused = await FlowBridge.setPrefs(next);
+      if (refused) {
+        // Nothing was saved: the window goes back to what it had, and says why.
+        refusal = refused;
+        status = { ...status, prefs: before, keyError: refused };
+        drawStatus();
+      } else if (refusal) {
+        // The refusal is over once something is saved; a failure of the listener stays until it is cleared.
+        if (status.keyError === refusal) status = { ...status, keyError: "" };
+        refusal = "";
+        drawStatus();
+      }
     },
     hero: (page, title, subtitle, actions = [], compact = false) => hero(page, title, subtitle, actions, compact),
   };
@@ -143,6 +157,9 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     } else if (models !== "ready") {
       color = "#f7b32b";
       text = models === "downloading" ? t("Downloading the voice model…") : t("Download the voice model to dictate");
+    } else if (status.keyError) {
+      color = "#f7b32b";
+      text = t("Dictation key problem: see Settings");
     } else if (status.keys !== "ok" && status.keys !== "wayland") {
       color = "#f7b32b";
       text = t("Use the pill's microphone to dictate");
@@ -322,6 +339,10 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   void onEvent<string>("hub-page", (page) => {
     const id = (page === "settings" ? "flowsettings" : page) as PageId;
     if (ALL.some((p) => p.id === id)) void show(id);
+  });
+  void onEvent<string>("flow-key-error", (code) => {
+    status = { ...status, keyError: code };
+    drawStatus();
   });
   void onEvent<FlowPrefs>("flow-prefs", (prefs) => {
     status = { ...status, prefs };

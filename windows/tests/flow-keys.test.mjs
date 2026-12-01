@@ -3,7 +3,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { comboFromKeys, knownCode } from "../src/hub/keys.ts";
+import { comboFromKeys, comboProblem, comboWarnings, keyErrorText, knownCode, problemText } from "../src/hub/keys.ts";
 import { keyLabel } from "../src/hub/ui.ts";
 import { flowKeyId } from "../src/core/flow.ts";
 import { setLanguage } from "../src/i18n/i18n.ts";
@@ -30,4 +30,55 @@ test("a key is written the way it is printed", () => {
   assert.equal(flowKeyId({ key: "left_shift", keyCombo: [] }), "left_shift");
   setLanguage("fr");
   assert.equal(keyLabel("left_ctrl"), "Ctrl de gauche");
+});
+
+test("a recorded shortcut is refused with the reason, not changed", () => {
+  assert.deepEqual(comboProblem([], undefined), { kind: "empty" });
+  assert.deepEqual(comboProblem(["ControlLeft", "AltLeft", "ShiftLeft", "MetaLeft", "KeyF"], undefined), { kind: "too_long" });
+  assert.deepEqual(comboProblem(["ControlLeft", "Numpad5"], undefined), { kind: "unknown", code: "Numpad5" });
+  // A key that is not a modifier needs one; modifiers alone and with a key are fine.
+  assert.deepEqual(comboProblem(["KeyF"], undefined), { kind: "no_modifier" });
+  assert.deepEqual(comboProblem(["F9", "Space"], undefined), { kind: "no_modifier" });
+  assert.equal(comboProblem(["AltRight"], undefined), null);
+  assert.equal(comboProblem(["AltLeft", "ShiftLeft", "KeyF"], undefined), null);
+  assert.deepEqual(comboProblem(["ControlLeft", "AltLeft", "Delete"], undefined), { kind: "ctrl_alt_del" });
+});
+
+test("the keys of one of Coucou's own shortcuts are not kept for dictation", () => {
+  // Ctrl+Alt+Space opens the chat: holding Ctrl and Alt with Space would do both.
+  const c = comboProblem(["ControlLeft", "AltLeft", "Space"], undefined);
+  assert.equal(c.kind, "conflict");
+  assert.equal(c.id, "openChat");
+  assert.equal(comboProblem(["ControlRight", "AltRight", "Space"], undefined).kind, "conflict");
+  // Extra modifiers still hold the shortcut's keys.
+  assert.equal(comboProblem(["ControlLeft", "AltLeft", "ShiftLeft", "KeyA"], undefined).kind, "conflict");
+  // Another key, or a modifier missing, is no conflict.
+  assert.equal(comboProblem(["ControlLeft", "ShiftLeft", "Space"], undefined), null);
+  assert.equal(comboProblem(["AltLeft", "KeyA"], undefined), null);
+  // The user's own binding counts, a turned-off one does not; Ctrl+Alt+N is off by default.
+  assert.equal(comboProblem(["ControlLeft", "AltLeft", "KeyN"], undefined), null);
+  assert.equal(comboProblem(["ControlLeft", "AltLeft", "KeyN"], { toggleIsland: { keys: "Ctrl+Alt+N", enabled: true } }).kind, "conflict");
+  assert.equal(comboProblem(["ControlLeft", "AltLeft", "KeyA"], { goToAlert: { keys: "Ctrl+Alt+A", enabled: false } }), null);
+  assert.equal(comboProblem(["ControlLeft", "ShiftLeft", "KeyK"], { openChat: { keys: "Ctrl+Shift+K", enabled: true } }).kind, "conflict");
+});
+
+test("AltGr and the Windows key are warned about, not refused", () => {
+  assert.deepEqual(comboWarnings(["AltRight"], "linux"), ["altgr"]);
+  assert.deepEqual(comboWarnings(["ControlLeft", "AltLeft", "KeyF"], "windows"), ["altgr"]);
+  assert.deepEqual(comboWarnings(["ControlLeft", "AltLeft", "KeyF"], "linux"), []);
+  assert.deepEqual(comboWarnings(["ControlLeft", "MetaLeft"], "windows"), ["win"]);
+  assert.deepEqual(comboWarnings(["AltLeft", "ShiftLeft", "KeyF"], "windows"), []);
+});
+
+test("the reasons Rust gives are written in the user's language", () => {
+  setLanguage("en");
+  assert.equal(keyErrorText("empty", "windows"), "The shortcut has no keys. Record it again.");
+  assert.equal(keyErrorText("unknown:Hyper", "linux"), "Coucou doesn't know the key Hyper.");
+  assert.equal(keyErrorText("too_long", "linux"), "A shortcut holds at most 4 keys.");
+  assert.equal(keyErrorText("back:listen:hook failed", "windows"), "The system refused to watch that shortcut. Coucou went back to Right Ctrl.");
+  assert.equal(problemText({ kind: "conflict", id: "openChat", keys: "Ctrl+Alt+Space" }, "windows"), "Ctrl+Alt+Space is already Coucou's shortcut to: Open the chat. Pick other keys.");
+  setLanguage("pt-BR");
+  assert.equal(keyErrorText("empty", "windows"), "O atalho não tem teclas. Grave de novo.");
+  assert.match(keyErrorText("back:empty", "windows"), /^O atalho não tem teclas\. Grave de novo\. O Coucou voltou para .+\.$/);
+  setLanguage("en");
 });

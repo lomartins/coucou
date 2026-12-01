@@ -140,6 +140,8 @@ export interface FlowStatus {
   models: ModelsStatus;
   /** "ok", or why the key can't be watched ("wayland", "no-display"). */
   keys: string;
+  /** Why the dictation key could not be watched ("empty", "unknown:Hyper", "back:listen:…"), or "". */
+  keyError?: string;
   hasClaudeKey: boolean;
   mics: { name: string; default: boolean }[];
   platform: "windows" | "linux";
@@ -270,7 +272,17 @@ export const FlowBridge = {
   status: () => call<FlowStatus>("flow_status"),
   /** The Coucou window is on screen (shown, not minimised); `hub-visible` tells when it changes. */
   hubShown: () => call<boolean>("hub_shown"),
-  setPrefs: (prefs: FlowPrefs) => call<void>("flow_set_prefs", { prefs }),
+  /** `null` when saved; otherwise the reason the shortcut was refused ("empty", "too_long", "unknown:Hyper", "no_modifier"). */
+  setPrefs: async (prefs: FlowPrefs): Promise<string | null> => {
+    if (!IS_TAURI) return null;
+    try {
+      await invoke("flow_set_prefs", { prefs });
+      return null;
+    } catch (err) {
+      console.error("[coucou] flow_set_prefs refused", err);
+      return String(err);
+    }
+  },
   history: () => call<FlowEntry[]>("flow_history"),
   deleteEntry: (id: string) => callOrThrow<void>("flow_delete", { id }),
   clear: (everything: boolean) => callOrThrow<void>("flow_clear", { everything }),

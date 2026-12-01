@@ -166,8 +166,9 @@ pub const MAX_COMBO: usize = 4;
 impl FlowKey {
     /// The keys to hold together, by their KeyboardEvent.code name
     /// ("ControlRight", "AltLeft", "KeyF"…): the platforms map those to their
-    /// own codes. A custom shortcut that can't be used falls back to Right Ctrl.
-    pub fn codes(self, combo: &[String]) -> Vec<String> {
+    /// own codes. A custom shortcut that can't be used is an error with the
+    /// reason (see `KeyProblem`), never a silent change of key.
+    pub fn codes(self, combo: &[String]) -> Result<Vec<String>, KeyProblem> {
         let fixed: &[&str] = match self {
             FlowKey::RightCtrl => &["ControlRight"],
             FlowKey::RightAlt => &["AltRight"],
@@ -176,20 +177,14 @@ impl FlowKey {
             FlowKey::LeftCtrl => &["ControlLeft"],
             FlowKey::LeftAlt => &["AltLeft"],
             FlowKey::LeftShift => &["ShiftLeft"],
-            FlowKey::Custom => {
-                let mut out: Vec<String> = Vec::new();
-                for code in combo {
-                    if known_code(code) && !out.contains(code) {
-                        out.push(code.clone());
-                    }
-                }
-                if out.is_empty() || out.len() > MAX_COMBO {
-                    return vec!["ControlRight".into()];
-                }
-                return out;
-            }
+            FlowKey::Custom => return custom_codes(combo),
         };
-        fixed.iter().map(|c| c.to_string()).collect()
+        Ok(fixed.iter().map(|c| c.to_string()).collect())
+    }
+
+    /// The keys to watch even when the choice is unusable: Right Ctrl then.
+    pub fn codes_or_default(self, combo: &[String]) -> Vec<String> {
+        self.codes(combo).unwrap_or_else(|_| vec!["ControlRight".into()])
     }
 
     /// How the key is written in the log (the pages write their own).
@@ -202,9 +197,76 @@ impl FlowKey {
             FlowKey::LeftAlt => "Left Alt".into(),
             FlowKey::LeftShift => "Left Shift".into(),
             FlowKey::LeftCtrlSuper => if cfg!(windows) { "Ctrl + Win" } else { "Ctrl + Super" }.into(),
-            FlowKey::Custom => self.codes(combo).join(" + "),
+            FlowKey::Custom => self.codes_or_default(combo).join(" + "),
         }
     }
+}
+
+/// Why a shortcut of one's own can't be used. `code()` is what the pages get
+/// (flow_set_prefs's refusal, the flow-key-error event) and translate; the
+/// `Display` is for the log.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KeyProblem {
+    /// No keys at all.
+    Empty,
+    /// More than `MAX_COMBO` different keys.
+    TooLong,
+    /// A key name Coucou doesn't know.
+    Unknown(String),
+    /// A key that is not a modifier, held without Ctrl, Alt, Shift or Win.
+    NoModifier,
+    /// The system refused to watch the keys (hook or grab failed).
+    Listen(String),
+}
+
+impl KeyProblem {
+    /// "empty", "too_long", "unknown:Hyper", "no_modifier", "listen:…".
+    pub fn code(&self) -> String {
+        match self {
+            KeyProblem::Empty => "empty".into(),
+            KeyProblem::TooLong => "too_long".into(),
+            KeyProblem::Unknown(k) => format!("unknown:{k}"),
+            KeyProblem::NoModifier => "no_modifier".into(),
+            KeyProblem::Listen(why) => format!("listen:{why}"),
+        }
+    }
+}
+
+impl std::fmt::Display for KeyProblem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            KeyProblem::Empty => write!(f, "the shortcut has no keys"),
+            KeyProblem::TooLong => write!(f, "the shortcut holds more than {MAX_COMBO} keys"),
+            KeyProblem::Unknown(k) => write!(f, "unknown key {k:?}"),
+            KeyProblem::NoModifier => write!(f, "a key other than a modifier needs Ctrl, Alt, Shift or Win with it"),
+            KeyProblem::Listen(why) => write!(f, "the keys can't be watched: {why}"),
+        }
+    }
+}
+
+/// The keys of a shortcut of one's own, checked: doubles are counted once.
+fn custom_codes(combo: &[String]) -> Result<Vec<String>, KeyProblem> {
+    let mut out: Vec<String> = Vec::new();
+    for code in combo {
+        if !known_code(code) {
+            return Err(KeyProblem::Unknown(code.clone()));
+        }
+        if !out.contains(code) {
+            out.push(code.clone());
+        }
+    }
+    if out.is_empty() {
+        return Err(KeyProblem::Empty);
+    }
+    if out.len() > MAX_COMBO {
+        return Err(KeyProblem::TooLong);
+    }
+    // Modifiers alone are fine (Right Ctrl); a letter or F-key alone would fire
+    // while typing and swallow the key.
+    if out.iter().any(|c| !is_modifier_code(c)) && !out.iter().any(|c| is_modifier_code(c)) {
+        return Err(KeyProblem::NoModifier);
+    }
+    Ok(out)
 }
 
 /// The key names a shortcut may use: modifiers, letters, digits, F1–F24 and
@@ -316,17 +378,25 @@ mod tests {
 
     #[test]
     fn the_keys_of_each_choice() {
-        assert_eq!(FlowKey::RightCtrl.codes(&[]), ["ControlRight"]);
-        assert_eq!(FlowKey::LeftCtrlSuper.codes(&[]), ["ControlLeft", "MetaLeft"]);
-        assert_eq!(FlowKey::LeftAlt.codes(&[]), ["AltLeft"]);
+        assert_eq!(FlowKey::RightCtrl.codes(&[]).unwrap(), ["ControlRight"]);
+        assert_eq!(FlowKey::LeftCtrlSuper.codes(&[]).unwrap(), ["ControlLeft", "MetaLeft"]);
+        assert_eq!(FlowKey::LeftAlt.codes(&[]).unwrap(), ["AltLeft"]);
         let combo: Vec<String> = ["AltLeft", "ShiftLeft", "KeyF"].map(String::from).to_vec();
-        assert_eq!(FlowKey::Custom.codes(&combo), combo);
+        assert_eq!(FlowKey::Custom.codes(&combo).unwrap(), combo);
         assert_eq!(FlowKey::Custom.label(&combo), "AltLeft + ShiftLeft + KeyF");
-        // Nothing usable, unknown names, doubles, too many: Right Ctrl, or what is left.
-        assert_eq!(FlowKey::Custom.codes(&[]), ["ControlRight"]);
-        assert_eq!(FlowKey::Custom.codes(&["Hyper".into(), "KeyF".into(), "KeyF".into()]), ["KeyF"]);
+        // Nothing usable is an error with the reason, not Right Ctrl.
+        assert_eq!(FlowKey::Custom.codes(&[]), Err(KeyProblem::Empty));
+        assert_eq!(FlowKey::Custom.codes(&["Hyper".into(), "KeyF".into()]), Err(KeyProblem::Unknown("Hyper".into())));
+        assert_eq!(FlowKey::Custom.codes(&["ControlLeft".into(), "KeyF".into(), "KeyF".into()]).unwrap(), ["ControlLeft", "KeyF"]);
         let five: Vec<String> = ["ControlLeft", "AltLeft", "ShiftLeft", "MetaLeft", "KeyF"].map(String::from).to_vec();
-        assert_eq!(FlowKey::Custom.codes(&five), ["ControlRight"]);
+        assert_eq!(FlowKey::Custom.codes(&five), Err(KeyProblem::TooLong));
+        // A key that is not a modifier needs one with it; modifiers alone are fine.
+        assert_eq!(FlowKey::Custom.codes(&["KeyF".into()]), Err(KeyProblem::NoModifier));
+        assert_eq!(FlowKey::Custom.codes(&["F9".into(), "Space".into()]), Err(KeyProblem::NoModifier));
+        assert_eq!(FlowKey::Custom.codes(&["AltRight".into()]).unwrap(), ["AltRight"]);
+        assert_eq!(FlowKey::Custom.codes_or_default(&[]), ["ControlRight"]);
+        assert_eq!(KeyProblem::Unknown("Hyper".into()).code(), "unknown:Hyper");
+        assert_eq!(KeyProblem::NoModifier.code(), "no_modifier");
         // The other keys' names, written to the prefs, are kept as they come.
         assert_eq!(serde_json::to_string(&FlowKey::LeftShift).unwrap(), "\"left_shift\"");
         assert_eq!(serde_json::from_str::<FlowKey>("\"custom\"").unwrap(), FlowKey::Custom);

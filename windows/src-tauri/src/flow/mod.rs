@@ -35,7 +35,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::i18n::t;
 use crate::speech::{self, audio};
-use logic::{Action, KeyLogic};
+use logic::{Action, KeyLogic, KeyProblem};
 use store::{AppStyle, Entry, Prefs, Store, Words};
 use text::Snippet;
 
@@ -59,6 +59,9 @@ pub enum KeyEvent {
 pub struct Flow {
     pub store: Mutex<Store>,
     running: Mutex<Option<Running>>,
+    /// Why the dictation key could not be watched (`KeyProblem::code`); empty when it can.
+    /// The pages show it (flow-key-error), also when they open after the failure.
+    key_error: Mutex<String>,
 }
 
 struct Running {
@@ -119,7 +122,7 @@ fn is_terminal(id: &str) -> bool {
 pub fn setup(app: &AppHandle) {
     // Sound left muted by a Coucou that quit while listening comes back.
     hush::setup();
-    let flow = Arc::new(Flow { store: Mutex::new(Store::load()), running: Mutex::new(None) });
+    let flow = Arc::new(Flow { store: Mutex::new(Store::load()), running: Mutex::new(None), key_error: Mutex::new(String::new()) });
     app.manage(flow.clone());
     pill::setup(app);
     let prefs = flow.store.lock().unwrap().prefs.clone();
@@ -141,7 +144,7 @@ fn key_id(key: logic::FlowKey, combo: &[String]) -> String {
         return "wayland".into();
     }
     if key == logic::FlowKey::Custom {
-        return format!("custom:{}", key.codes(combo).join("+"));
+        return format!("custom:{}", key.codes_or_default(combo).join("+"));
     }
     serde_json::to_value(key).ok().and_then(|v| v.as_str().map(String::from)).unwrap_or_default()
 }
@@ -154,13 +157,27 @@ fn enable(app: &AppHandle, flow: &Arc<Flow>) {
     let prefs = flow.store.lock().unwrap().prefs.clone();
     let (tx, rx) = mpsc::channel::<(KeyEvent, Instant)>();
     let listener: Option<Box<dyn std::any::Any + Send>> = match os::keys_supported() {
-        Ok(()) => match os::listen(&prefs.key.codes(&prefs.key_combo), tx.clone()) {
-            Ok(l) => Some(Box::new(l)),
-            Err(err) => {
-                crate::log::line(format!("flow: the key can't be watched: {err}"));
-                None
+        Ok(()) => {
+            let attempt = prefs
+                .key
+                .codes(&prefs.key_combo)
+                .and_then(|codes| os::listen(&codes, tx.clone()).map_err(KeyProblem::Listen));
+            match attempt {
+                Ok(l) => Some(Box::new(l)),
+                Err(problem) => {
+                    crate::log::line(format!("flow: the key can't be watched: {problem}"));
+                    // Not left without a key: back to Right Ctrl, the choice written over.
+                    if prefs.key == logic::FlowKey::RightCtrl {
+                        report_key_error(app, flow, &problem, false);
+                        None
+                    } else {
+                        report_key_error(app, flow, &problem, true);
+                        revert_key(app, flow);
+                        os::listen(&["ControlRight".to_string()], tx.clone()).ok().map(|l| Box::new(l) as Box<dyn std::any::Any + Send>)
+                    }
+                }
             }
-        },
+        }
         #[cfg(target_os = "linux")]
         Err("wayland") => wayland::listen(tx.clone()).map(|h| Box::new(h) as Box<dyn std::any::Any + Send>),
         Err(why) => {
@@ -178,7 +195,34 @@ fn enable(app: &AppHandle, flow: &Arc<Flow>) {
     drop(running);
     speech::preload();
     pill::update(app, |s| s.enabled = true);
-    crate::log::line(format!("flow dictation on ({})", prefs.key.label(&prefs.key_combo)));
+    let label = flow.store.lock().unwrap().prefs.clone();
+    crate::log::line(format!("flow dictation on ({})", label.key.label(&label.key_combo)));
+}
+
+/// Keeps the reason the key failed and tells the pages (flowsettings, the
+/// window's status line). The code is `KeyProblem::code`, with "back:" before
+/// it when Coucou went back to Right Ctrl; empty means the key works.
+fn report_key_error(app: &AppHandle, flow: &Arc<Flow>, problem: &KeyProblem, reverted: bool) {
+    let code = problem.code();
+    set_key_error(app, flow, if reverted { format!("back:{code}") } else { code });
+}
+
+fn set_key_error(app: &AppHandle, flow: &Arc<Flow>, code: String) {
+    *flow.key_error.lock().unwrap() = code.clone();
+    let _ = app.emit("flow-key-error", &code);
+}
+
+/// The key that failed is replaced by Right Ctrl, in the prefs and in the pill.
+fn revert_key(app: &AppHandle, flow: &Arc<Flow>) {
+    let prefs = {
+        let mut store = flow.store.lock().unwrap();
+        store.prefs.key = logic::FlowKey::RightCtrl;
+        store.prefs.key_combo.clear();
+        store.save_prefs();
+        store.prefs.clone()
+    };
+    pill::update(app, |s| s.key = key_id(prefs.key, &prefs.key_combo));
+    let _ = app.emit("flow-prefs", &prefs);
 }
 
 fn disable(app: &AppHandle, flow: &Arc<Flow>) {
@@ -401,7 +445,7 @@ fn process(app: &AppHandle, flow: &Arc<Flow>, samples: &[f32], front: Option<&(S
     let (prepared, style, cleanup, words, key) = {
         let store = flow.store.lock().unwrap();
         let app_id = front.map(|(id, _)| id.as_str());
-        (store.prepare(&raw), store.style_for(app_id), store.prefs.cleanup, store.words.words.clone(), store.prefs.key.codes(&store.prefs.key_combo))
+        (store.prepare(&raw), store.style_for(app_id), store.prefs.cleanup, store.words.words.clone(), store.prefs.key.codes_or_default(&store.prefs.key_combo))
     };
     let mut written = prepared.text.clone();
     if cleanup && style != store::Style::Verbatim && cleanup::has_key() {
@@ -464,6 +508,8 @@ pub struct FlowStatus {
     models: speech::ModelsStatus,
     /// "ok", or why the key can't be watched here ("wayland", "no-display").
     keys: String,
+    /// Why the dictation key could not be watched (`KeyProblem::code`), or empty.
+    key_error: String,
     has_claude_key: bool,
     mics: Vec<audio::InputDevice>,
     platform: &'static str,
@@ -482,6 +528,7 @@ pub fn flow_status(flow: State<Arc<Flow>>) -> FlowStatus {
             Ok(()) => "ok".into(),
             Err(why) => why.into(),
         },
+        key_error: flow.key_error.lock().unwrap().clone(),
         has_claude_key: cleanup::has_key(),
         mics: audio::input_devices(),
         platform: if cfg!(windows) { "windows" } else { "linux" },
@@ -493,10 +540,25 @@ pub fn flow_status(flow: State<Arc<Flow>>) -> FlowStatus {
 }
 
 #[tauri::command]
-pub fn flow_set_prefs(app: AppHandle, flow: State<Arc<Flow>>, mut prefs: Prefs) {
+pub fn flow_set_prefs(app: AppHandle, flow: State<Arc<Flow>>, mut prefs: Prefs) -> Result<(), String> {
     // Número de pessoas e limiar fora dos limites voltam para valores válidos.
     prefs.sanitize();
     let flow = flow.inner().clone();
+    // Um atalho novo inválido é recusado com o motivo (KeyProblem::code), nada é gravado.
+    // Se a tecla não mudou, o resto das preferências passa; enable() trata a tecla já gravada.
+    let key_changed = {
+        let current = &flow.store.lock().unwrap().prefs;
+        current.key != prefs.key || current.key_combo != prefs.key_combo
+    };
+    if key_changed && prefs.key == logic::FlowKey::Custom {
+        match prefs.key.codes(&prefs.key_combo) {
+            Ok(codes) => prefs.key_combo = codes,
+            Err(problem) => {
+                crate::log::line(format!("flow: shortcut refused: {problem}"));
+                return Err(problem.code());
+            }
+        }
+    }
     let before = {
         let mut store = flow.store.lock().unwrap();
         let before = store.prefs.clone();
@@ -513,6 +575,10 @@ pub fn flow_set_prefs(app: AppHandle, flow: State<Arc<Flow>>, mut prefs: Prefs) 
         s.key = key_id(prefs.key, &prefs.key_combo);
     });
     let restart = before.key != prefs.key || before.key_combo != prefs.key_combo;
+    if restart {
+        // A new choice starts clean; enable() says again if it can't be watched.
+        set_key_error(&app, &flow, String::new());
+    }
     if before.enabled && (!prefs.enabled || restart) {
         disable(&app, &flow);
     }
@@ -526,7 +592,10 @@ pub fn flow_set_prefs(app: AppHandle, flow: State<Arc<Flow>>, mut prefs: Prefs) 
             crate::voice::sync(&app);
         }
     }
-    let _ = app.emit("flow-prefs", &prefs);
+    // O que está gravado agora: enable() pode ter voltado para Right Ctrl.
+    let now = flow.store.lock().unwrap().prefs.clone();
+    let _ = app.emit("flow-prefs", &now);
+    Ok(())
 }
 
 #[tauri::command]
