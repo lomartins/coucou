@@ -164,12 +164,52 @@ pub fn get(app: &AppHandle) -> Option<Arc<Pill>> {
     app.try_state::<Arc<Pill>>().map(|s| s.inner().clone())
 }
 
+/// Cursor position from the compositor socket, in physical pixels. The shared
+/// platform helper is a stub on Linux; this stays local to the pill so the
+/// island's poll keeps its current behaviour.
+#[cfg(target_os = "linux")]
+fn hypr_cursor() -> Option<(f64, f64)> {
+    use std::io::{Read, Write};
+    let runtime = std::env::var("XDG_RUNTIME_DIR").ok()?;
+    let sig = std::env::var("HYPRLAND_INSTANCE_SIGNATURE").ok()?;
+    let mut sock =
+        std::os::unix::net::UnixStream::connect(format!("{runtime}/hypr/{sig}/.socket.sock")).ok()?;
+    sock.set_write_timeout(Some(Duration::from_millis(100))).ok()?;
+    sock.set_read_timeout(Some(Duration::from_millis(100))).ok()?;
+    sock.write_all(b"cursorpos").ok()?;
+    let mut buf = [0u8; 32];
+    let n = sock.read(&mut buf).ok()?;
+    let (x, y) = std::str::from_utf8(&buf[..n]).ok()?.trim().split_once(',')?;
+    Some((x.trim().parse().ok()?, y.trim().parse().ok()?))
+}
+
+/// Top-left of the layer surface in physical pixels, and its scale. The
+/// surface is anchored to its edge on the primary monitor (the compositor's
+/// default: no monitor is set), centred along it, flush with the edge; this
+/// mirrors that placement instead of asking for a window position the
+/// layer surface may not report.
+#[cfg(target_os = "linux")]
+fn layer_origin(app: &AppHandle, edge: &str) -> Option<(f64, f64, f64)> {
+    let m = app.primary_monitor().ok()??;
+    let scale = m.scale_factor();
+    let (mx, my) = (m.position().x as f64, m.position().y as f64);
+    let (mw, mh) = (m.size().width as f64, m.size().height as f64);
+    let (lw, lh) = size_for(edge);
+    let (lw, lh) = (lw * scale, lh * scale);
+    let (x, y) = match edge {
+        "left" => (mx, my + (mh - lh) / 2.0),
+        "right" => (mx + mw - lw, my + (mh - lh) / 2.0),
+        "bottom-left" => (mx, my + mh - lh),
+        "bottom-right" => (mx + mw - lw, my + mh - lh),
+        _ => (mx + (mw - lw) / 2.0, my + mh - lh),
+    };
+    Some((x, y, scale))
+}
 /// WebKitGTK on a layer surface can miss both pointerenter (the resting pill
 /// then never opens under the pointer) and pointerleave (the toolbar never
-/// folds). While the pill shows, check GTK's pointer focus about ten times a
-/// second, as the island does, and tell the page both ways; the input region
-/// already limits events to the pill and its bubble, so being over our window
-/// is being over them. The timer parks itself as soon as the pill hides.
+/// folds). While the pill shows, check the compositor socket's cursor against
+/// the page's hot rects about ten times a second and tell the page both ways.
+/// The timer parks itself as soon as the pill hides.
 #[cfg(target_os = "linux")]
 pub fn watch_pointer_leave(app: &AppHandle) {
     use gtk::prelude::*;
@@ -194,13 +234,22 @@ pub fn watch_pointer_leave(app: &AppHandle) {
                 watched.pointer_watch.store(false, Ordering::Relaxed);
                 return gtk::glib::ControlFlow::Break;
             }
-            if let (Some(ours), Some(pointer)) = (
-                gw.window(),
-                gtk::gdk::Display::default().and_then(|d| d.default_seat()).and_then(|s| s.pointer()),
+            // The compositor socket's cursor against the surface's computed
+            // placement and the page's hot rects. Neither GDK's
+            // window_at_position nor the shared cursor helper sees a
+            // layer-surface input shape on Wayland, and the layer surface may
+            // not report a position at all.
+            if let (Some((ox, oy, scale)), Some((cx, cy))) = (
+                layer_origin(&app_for_watch, &watched.state.lock().unwrap().edge),
+                hypr_cursor(),
             ) {
-                let (under, _, _) = pointer.window_at_position();
-                let inside = under.is_some_and(|w| w.toplevel() == ours.toplevel());
+                let (x, y) = ((cx - ox) / scale, (cy - oy) / scale);
+                let hot = watched.hot.lock().unwrap().clone();
+                let inside = hot.iter().any(|&(rx, ry, rw, rh)| {
+                    x >= rx && x <= rx + rw && y >= ry && y <= ry + rh
+                });
                 if inside != watched.hovered.load(Ordering::Relaxed) {
+                    crate::log::line(format!("flow pill: pointer inside={inside}"));
                     let _ = win.emit("pill-pointer", inside);
                 }
             }
