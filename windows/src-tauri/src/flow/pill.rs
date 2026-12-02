@@ -164,9 +164,12 @@ pub fn get(app: &AppHandle) -> Option<Arc<Pill>> {
     app.try_state::<Arc<Pill>>().map(|s| s.inner().clone())
 }
 
-/// WebKitGTK can miss pointerleave when the window's input region changes.
-/// Check GTK's pointer focus while hovered, as the island does, and park the
-/// timer as soon as the page folds the toolbar or the pill is hidden.
+/// WebKitGTK on a layer surface can miss both pointerenter (the resting pill
+/// then never opens under the pointer) and pointerleave (the toolbar never
+/// folds). While the pill shows, check GTK's pointer focus about ten times a
+/// second, as the island does, and tell the page both ways; the input region
+/// already limits events to the pill and its bubble, so being over our window
+/// is being over them. The timer parks itself as soon as the pill hides.
 #[cfg(target_os = "linux")]
 pub fn watch_pointer_leave(app: &AppHandle) {
     use gtk::prelude::*;
@@ -187,10 +190,7 @@ pub fn watch_pointer_leave(app: &AppHandle) {
             return;
         };
         gtk::glib::timeout_add_local(Duration::from_millis(100), move || {
-            if !watched.shown.load(Ordering::Relaxed)
-                || !watched.hovered.load(Ordering::Relaxed)
-                || !gw.is_visible()
-            {
+            if !watched.shown.load(Ordering::Relaxed) || !gw.is_visible() {
                 watched.pointer_watch.store(false, Ordering::Relaxed);
                 return gtk::glib::ControlFlow::Break;
             }
@@ -199,8 +199,9 @@ pub fn watch_pointer_leave(app: &AppHandle) {
                 gtk::gdk::Display::default().and_then(|d| d.default_seat()).and_then(|s| s.pointer()),
             ) {
                 let (under, _, _) = pointer.window_at_position();
-                if !under.is_some_and(|w| w.toplevel() == ours.toplevel()) {
-                    let _ = win.emit("pill-pointer", false);
+                let inside = under.is_some_and(|w| w.toplevel() == ours.toplevel());
+                if inside != watched.hovered.load(Ordering::Relaxed) {
+                    let _ = win.emit("pill-pointer", inside);
                 }
             }
             gtk::glib::ControlFlow::Continue
@@ -275,6 +276,10 @@ fn show(app: &AppHandle, pill: &Pill, visible: bool) {
                     let _ = w.hide();
                 }
             });
+            #[cfg(target_os = "linux")]
+            if visible {
+                watch_pointer_leave(app);
+            }
         }
         DesktopMode::Off => {}
     }

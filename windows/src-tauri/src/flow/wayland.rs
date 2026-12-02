@@ -36,9 +36,11 @@ pub struct HoldKey {
 pub fn listen(tx: Sender<(KeyEvent, Instant)>) -> Option<HoldKey> {
     let handle = portal::start(move |event| match event {
         portal::Event::Activated(id) if id == SHORTCUT_ID => {
+            crate::log::line("flow: dictation key pressed");
             let _ = tx.send((KeyEvent::Down, Instant::now()));
         }
         portal::Event::Deactivated(id) if id == SHORTCUT_ID => {
+            crate::log::line("flow: dictation key released");
             let _ = tx.send((KeyEvent::Up, Instant::now()));
         }
         portal::Event::Bound { .. } => crate::log::line("flow: dictation shortcut held by the desktop"),

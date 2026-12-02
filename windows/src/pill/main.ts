@@ -538,9 +538,10 @@ async function main() {
     }
     render();
   });
-  // Windows: the cursor poll tells when the pointer is over the pill.
+  // The cursor poll (Windows) and GTK's pointer focus (Linux, where WebKitGTK
+  // on a layer surface can miss pointerenter): either way the pill may open.
   void onEvent<boolean>("pill-pointer", (inside) => {
-    if (!inside) setHovered(false);
+    setHovered(inside);
   });
   void onEvent<Say>("voice-say", (s) => void say(s));
   void onEvent<Settings>("settings-changed", (s) => {
